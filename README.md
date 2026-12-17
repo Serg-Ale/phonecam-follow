@@ -30,13 +30,13 @@ Connect the phone by USB, accept the debugging prompt on it, then:
 Pick **Phone Camera Follow** as the camera in your app. The first run asks for `sudo`
 to create the virtual cameras, `/dev/video10` and `/dev/video11`.
 
-Keys in the preview window (it is mirrored):
+The window follows your Omarchy theme, and its preview is mirrored. Keys (or click the controls):
 
 | Key | Action |
 |---|---|
 | `+` / `-` | change the resting zoom |
 | `a` | automatic zoom on/off |
-| `f` | freeze the framing where it is / follow again |
+| `f` or Space | freeze the framing where it is / follow again |
 | `q` | quit |
 
 Options: `--zoom 1.25` sets the resting zoom, `--fixed-zoom` turns automatic zoom off.

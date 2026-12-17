@@ -1,11 +1,12 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["numpy", "opencv-python"]
+# dependencies = ["numpy", "opencv-python-headless", "PySide6-Essentials"]
 # ///
 """Reads the phone camera, follows the face, writes 1080p to a second virtual camera."""
 
 import argparse
+import queue
 import signal
 import subprocess
 import time
@@ -19,7 +20,6 @@ from framing import Framer
 OUT_W, OUT_H = 1920, 1080
 DETECT_W = 480
 DETECT_EVERY = 3
-WINDOW = "Phone Camera Follow"
 START_TIMEOUT = 20  # seconds for the phone picture to arrive
 
 
@@ -50,6 +50,101 @@ def open_source(path):
         time.sleep(0.5)
 
 
+class Camera:
+    """One source, one virtual camera. `commands` is safe to fill from another thread."""
+
+    def __init__(self, args):
+        cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
+        self.source, self.frame = open_source(args.source)
+        height, width = self.frame.shape[:2]
+        self.size = f"{height}p → {OUT_H}p"
+        print(f"Source {width}x{height} -> {args.sink} {OUT_W}x{OUT_H}")
+
+        model = str(Path(__file__).with_name("face_yunet.onnx"))
+        self.detector = cv2.FaceDetectorYN.create(model, "", (DETECT_W, 270), 0.7)
+        self.framer = Framer(width, height, args.zoom, auto=not args.fixed_zoom)
+        self.writer = subprocess.Popen(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "yuv420p",
+                "-video_size",
+                f"{OUT_W}x{OUT_H}",
+                "-framerate",
+                "30",
+                "-i",
+                "-",
+                "-f",
+                "v4l2",
+                args.sink,
+            ],
+            stdin=subprocess.PIPE,
+        )
+        self.commands = queue.SimpleQueue()
+        self.follow, self.face, self.ok = True, None, True
+        self.count, self.found, self.checks, self.busy = 0, 0, 0, 0.0
+        self.start = self.last = time.monotonic()
+
+    def _apply(self, command):
+        if command == "follow":
+            self.follow, self.face = not self.follow, None
+        elif command == "auto":
+            self.framer.auto = not self.framer.auto
+        elif command in ("zoom+", "zoom-"):
+            self.framer.change_zoom(
+                0.1 if command == "zoom+" else -0.1, held=not self.follow
+            )
+
+    def step(self):
+        """Frames one picture and sends it out. Returns it, or None when the source ends."""
+        if self.count:
+            self.ok, self.frame = self.source.read()
+        if not self.ok:
+            return None
+        while not self.commands.empty():
+            self._apply(self.commands.get())
+        now = time.monotonic()
+        dt, self.last = min(now - self.last, 0.1), now
+        if self.follow and self.count % DETECT_EVERY == 0:
+            self.face = largest_face(self.detector, self.frame)
+            self.checks += 1
+            self.found += self.face is not None
+        crop = self.framer.update(self.face, dt) if self.follow else self.framer.hold()
+        left, top, crop_w, _ = crop
+        # Sub-pixel crop, so slow moves do not judder.
+        scale = OUT_W / crop_w
+        matrix = np.float32([[scale, 0, -left * scale], [0, scale, -top * scale]])
+        out = cv2.warpAffine(self.frame, matrix, (OUT_W, OUT_H), flags=cv2.INTER_LINEAR)
+        self.writer.stdin.write(cv2.cvtColor(out, cv2.COLOR_BGR2YUV_I420).tobytes())
+        self.busy += time.monotonic() - now
+        self.count += 1
+        return out
+
+    def close(self):
+        self.writer.stdin.close()
+        self.writer.wait(timeout=5)
+        self.source.release()
+        elapsed = time.monotonic() - self.start
+        print(
+            f"{self.count / elapsed:.1f} fps, {1000 * self.busy / max(self.count, 1):.1f} ms per frame, "
+            f"face found in {self.found}/{self.checks} checks"
+        )
+
+
+def run_headless(camera, seconds):
+    stop = []
+    signal.signal(signal.SIGINT, lambda *_: stop.append(True))
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(True))
+    start = time.monotonic()
+    while not stop and camera.step() is not None:
+        if seconds and time.monotonic() - start >= seconds:
+            break
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default="/dev/video10")
@@ -60,91 +155,16 @@ def main():
     parser.add_argument("--seconds", type=float, help="stop after this long")
     args = parser.parse_args()
 
-    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
-    source, frame = open_source(args.source)
-    ok = True
-    height, width = frame.shape[:2]
-    print(f"Source {width}x{height} -> {args.sink} {OUT_W}x{OUT_H}")
-    print(
-        "Keys in the preview window: + / - zoom, a auto zoom on/off, f follow on/off, q quit"
-    )
-
-    model = str(Path(__file__).with_name("face_yunet.onnx"))
-    detector = cv2.FaceDetectorYN.create(model, "", (DETECT_W, 270), 0.7)
-    framer = Framer(width, height, args.zoom, auto=not args.fixed_zoom)
-    writer = subprocess.Popen(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "yuv420p",
-            "-video_size",
-            f"{OUT_W}x{OUT_H}",
-            "-framerate",
-            "30",
-            "-i",
-            "-",
-            "-f",
-            "v4l2",
-            args.sink,
-        ],
-        stdin=subprocess.PIPE,
-    )
-
-    stop = []
-    signal.signal(signal.SIGINT, lambda *_: stop.append(True))
-    signal.signal(signal.SIGTERM, lambda *_: stop.append(True))
-    follow, face, count, found, checks, busy = True, None, 0, 0, 0, 0.0
-    start = last = time.monotonic()
+    camera = Camera(args)
     try:
-        while ok and not stop:
-            now = time.monotonic()
-            dt, last = min(now - last, 0.1), now
-            if follow and count % DETECT_EVERY == 0:
-                face = largest_face(detector, frame)
-                checks += 1
-                found += face is not None
-            left, top, crop_w, _ = framer.update(face, dt) if follow else framer.hold()
-            # Sub-pixel crop, so slow moves do not judder.
-            scale = OUT_W / crop_w
-            matrix = np.float32([[scale, 0, -left * scale], [0, scale, -top * scale]])
-            out = cv2.warpAffine(frame, matrix, (OUT_W, OUT_H), flags=cv2.INTER_LINEAR)
-            writer.stdin.write(cv2.cvtColor(out, cv2.COLOR_BGR2YUV_I420).tobytes())
-            if not args.no_window:
-                preview = cv2.resize(out, (1280, 720), interpolation=cv2.INTER_AREA)
-                cv2.imshow(WINDOW, cv2.flip(preview, 1))
-                key = cv2.waitKey(1) & 0xFF
-                if (
-                    key == ord("q")
-                    or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1
-                ):
-                    break
-                if key in (ord("+"), ord("=")):
-                    framer.change_zoom(0.1, held=not follow)
-                elif key == ord("-"):
-                    framer.change_zoom(-0.1, held=not follow)
-                elif key == ord("a"):
-                    framer.auto = not framer.auto
-                elif key == ord("f"):
-                    follow = not follow
-                    face = None
-            busy += time.monotonic() - now
-            count += 1
-            if args.seconds and now - start >= args.seconds:
-                break
-            ok, frame = source.read()
+        if args.no_window:
+            run_headless(camera, args.seconds)
+        else:
+            import window
+
+            window.run(camera, args.seconds)
     finally:
-        writer.stdin.close()
-        writer.wait(timeout=5)
-        source.release()
-        elapsed = time.monotonic() - start
-        print(
-            f"{count / elapsed:.1f} fps, {1000 * busy / max(count, 1):.1f} ms per frame, "
-            f"face found in {found}/{checks} checks"
-        )
+        camera.close()
 
 
 if __name__ == "__main__":

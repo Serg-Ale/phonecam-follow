@@ -1,0 +1,130 @@
+"""Themed control window. The camera runs in its own thread, so the UI never slows it."""
+
+import signal
+import threading
+import time
+from pathlib import Path
+
+import cv2
+from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication, QImage
+from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
+from PySide6.QtQuick import QQuickPaintedItem
+
+import theme
+
+PREVIEW = (1280, 720)
+
+
+class Preview(QQuickPaintedItem):
+    """Shows the latest frame, mirrored like a mirror, keeping its shape."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.image = QImage()
+
+    @Slot(QObject)
+    def pull(self, controller):
+        if controller.image is not None:
+            self.image = controller.image
+            self.update()
+
+    def paint(self, painter):
+        if self.image.isNull():
+            return
+        size = self.image.size().scaled(
+            int(self.width()), int(self.height()), Qt.AspectRatioMode.KeepAspectRatio
+        )
+        x, y = (self.width() - size.width()) / 2, (self.height() - size.height()) / 2
+        painter.setRenderHint(painter.RenderHint.SmoothPixmapTransform)
+        painter.translate(x + size.width(), y)
+        painter.scale(-1, 1)
+        painter.drawImage(
+            0,
+            0,
+            self.image.scaled(size, mode=Qt.TransformationMode.SmoothTransformation),
+        )
+
+
+class Controller(QObject):
+    changed = Signal()
+    themeChanged = Signal()
+
+    def __init__(self, camera):
+        super().__init__()
+        self.camera = camera
+        self.image = None
+        self._colors = theme.load_colors()
+        self._radius = theme.corner_radius()
+
+    colors = Property("QVariantMap", lambda self: self._colors, notify=themeChanged)
+    radius = Property(int, lambda self: self._radius, notify=themeChanged)
+    following = Property(bool, lambda self: self.camera.follow, notify=changed)
+    auto = Property(bool, lambda self: self.camera.framer.auto, notify=changed)
+    zoom = Property(float, lambda self: self.camera.framer.current_zoom, notify=changed)
+    faceFound = Property(
+        bool, lambda self: self.camera.face is not None, notify=changed
+    )
+    size = Property(str, lambda self: self.camera.size, constant=True)
+
+    @Slot(str)
+    def send(self, command):
+        self.camera.commands.put(command)
+
+    def reload_theme(self):
+        colors, radius = theme.load_colors(), theme.corner_radius()
+        if (colors, radius) != (self._colors, self._radius):
+            self._colors, self._radius = colors, radius
+            self.themeChanged.emit()
+
+
+def run(camera, seconds=None):
+    app = QGuiApplication([])
+    app.setApplicationName("Phone Camera Follow")
+    app.setDesktopFileName("phonecam-follow")
+    qmlRegisterType(Preview, "PhoneCam", 1, 0, "Preview")
+    controller = Controller(camera)
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("camera", controller)
+    engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Window.qml"))))
+    if not engine.rootObjects():
+        raise SystemExit("Could not open the window.")
+
+    stop = threading.Event()
+
+    def capture():
+        start = time.monotonic()
+        while not stop.is_set():
+            out = camera.step()
+            if out is None or (seconds and time.monotonic() - start >= seconds):
+                break
+            small = cv2.resize(out, PREVIEW, interpolation=cv2.INTER_AREA)
+            controller.image = QImage(
+                small.data,
+                PREVIEW[0],
+                PREVIEW[1],
+                3 * PREVIEW[0],
+                QImage.Format.Format_BGR888,
+            ).copy()
+        stop.set()
+
+    def refresh():
+        if stop.is_set():
+            app.quit()
+        controller.changed.emit()
+
+    worker = threading.Thread(target=capture)
+    ui_timer, theme_timer = QTimer(), QTimer()
+    ui_timer.timeout.connect(refresh)
+    theme_timer.timeout.connect(controller.reload_theme)
+    ui_timer.start(33)
+    theme_timer.start(1000)
+    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    signal.signal(signal.SIGTERM, lambda *_: app.quit())
+    worker.start()
+    try:
+        app.exec()
+    finally:
+        stop.set()
+        worker.join(timeout=5)
+        del engine
