@@ -36,7 +36,7 @@ Keys in the preview window (it is mirrored):
 |---|---|
 | `+` / `-` | change the resting zoom |
 | `a` | automatic zoom on/off |
-| `f` | face following on/off |
+| `f` | freeze the framing where it is / follow again |
 | `q` | quit |
 
 Options: `--zoom 1.25` sets the resting zoom, `--fixed-zoom` turns automatic zoom off.

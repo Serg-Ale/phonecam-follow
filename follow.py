@@ -103,11 +103,11 @@ def main():
         while ok and not stop:
             now = time.monotonic()
             dt, last = min(now - last, 0.1), now
-            if count % DETECT_EVERY == 0:
-                face = largest_face(detector, frame) if follow else None
+            if follow and count % DETECT_EVERY == 0:
+                face = largest_face(detector, frame)
                 checks += 1
                 found += face is not None
-            left, top, crop_w, _ = framer.update(face, dt)
+            left, top, crop_w, _ = framer.update(face, dt) if follow else framer.hold()
             # Sub-pixel crop, so slow moves do not judder.
             scale = OUT_W / crop_w
             matrix = np.float32([[scale, 0, -left * scale], [0, scale, -top * scale]])
@@ -123,9 +123,9 @@ def main():
                 ):
                     break
                 if key in (ord("+"), ord("=")):
-                    framer.zoom = min(framer.zoom + 0.1, 3.0)
+                    framer.change_zoom(0.1, held=not follow)
                 elif key == ord("-"):
-                    framer.zoom = max(framer.zoom - 0.1, 1.0)
+                    framer.change_zoom(-0.1, held=not follow)
                 elif key == ord("a"):
                     framer.auto = not framer.auto
                 elif key == ord("f"):

@@ -66,3 +66,24 @@ def test_auto_zoom_frames_a_face_low_in_the_picture():
     f = Framer(2560, 1440)
     _, top, _, h = run(f, (1280, 940), 8)[-1]
     assert abs((940 - top) / h - 0.42) < 0.02
+
+
+def test_hold_freezes_the_frame_where_it_is():
+    f = Framer(2560, 1440)
+    moving = run(f, (1800, 640), 0.4)[-1]
+    held = [f.hold() for _ in range(300)]
+    assert all(c == moving for c in held)
+
+
+def test_zoom_keys_work_while_held_and_stay_inside():
+    f = Framer(2560, 1440)
+    run(f, (2500, 640), 6)
+    f.hold()
+    f.change_zoom(-1.0, held=True)
+    left, top, w, h = f.hold()
+    assert (
+        left >= 0
+        and top >= -1e-9
+        and left + w <= 2560 + 1e-9
+        and top + h <= 1440 + 1e-9
+    )

@@ -101,4 +101,27 @@ class Framer:
                 self.x.target, self.y.target = self.width / 2, self.height / 2
         self.x.step(dt, crop_w / 2, self.width - crop_w / 2)
         self.y.step(dt, crop_h / 2, self.height - crop_h / 2)
+        return self._crop()
+
+    def hold(self):
+        """Stops all motion and returns the crop exactly where it is."""
+        self.lost_for = 0.0
+        self.zoom_target, self.zoom_vel = self.current_zoom, 0.0
+        crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom
+        for axis, size, crop in (
+            (self.x, self.width, crop_w),
+            (self.y, self.height, crop_h),
+        ):
+            # Zooming out while held may need the crop pushed back inside the picture.
+            axis.pos = axis.target = min(max(axis.pos, crop / 2), size - crop / 2)
+            axis.vel, axis.moving, axis.off_for = 0.0, False, 0.0
+        return self._crop()
+
+    def change_zoom(self, delta, held=False):
+        self.zoom = min(max(self.zoom + delta, 1.0), 3.0)
+        if held:  # nothing else moves the zoom while held, so apply it now
+            self.current_zoom = min(max(self.current_zoom + delta, 1.0), 3.0)
+
+    def _crop(self):
+        crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom
         return self.x.pos - crop_w / 2, self.y.pos - crop_h / 2, crop_w, crop_h
