@@ -114,7 +114,8 @@ def main():
             out = cv2.warpAffine(frame, matrix, (OUT_W, OUT_H), flags=cv2.INTER_LINEAR)
             writer.stdin.write(cv2.cvtColor(out, cv2.COLOR_BGR2YUV_I420).tobytes())
             if not args.no_window:
-                cv2.imshow(WINDOW, cv2.flip(cv2.resize(out, (640, 360)), 1))
+                preview = cv2.resize(out, (1280, 720), interpolation=cv2.INTER_AREA)
+                cv2.imshow(WINDOW, cv2.flip(preview, 1))
                 key = cv2.waitKey(1) & 0xFF
                 if (
                     key == ord("q")
