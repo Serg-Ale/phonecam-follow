@@ -12,6 +12,12 @@ ZOOM_IN_TIME = 0.6
 ZOOM_OUT_TIME = 1.4
 ZOOM_MARGIN = 0.08  # ignore smaller zoom changes, so the picture does not breathe
 HEADROOM = 0.08  # the face sits this far above the middle of the crop
+COMIC_START = 0.85  # face this small, compared to where you started, counts as far
+COMIC_STOP = 0.88  # and this big again ends it (the gap stops flickering)
+COMIC_POWER = 2.2  # above 1, you end up bigger than normal the farther you go
+COMIC_MAX_ZOOM = 4.0
+COMIC_TIME = 0.18  # seconds: a punch in, not a glide
+NORMAL_FACE = (0.13, 0.2)  # bounds for a desk-distance face, of the picture width
 
 
 def smooth_damp(pos, vel, target, dt, smooth_time=SMOOTH_TIME):
@@ -59,10 +65,37 @@ class Framer:
         self.x = Axis(width / 2, width / 2)
         self.y = Axis(height / 2, height / 2)
         self.lost_for = 0.0
+        self.comic = False
+        self.comic_far = False
+        self.normal_size = None  # face width when comic zoom was turned on
+
+    def set_comic(self, comic):
+        self.comic, self.comic_far, self.normal_size = comic, False, None
+
+    def _comic_zoom(self, face):
+        """The zoom for a face that moved away, or None while at a normal distance."""
+        if not self.comic or not face or len(face) < 3:
+            return None
+        size = max(face[2], 1.0)
+        if self.normal_size is None:
+            # Turned on while already far away, the desk distance is assumed.
+            low, high = (self.width * f for f in NORMAL_FACE)
+            self.normal_size = min(max(size, low), high)
+        ratio = size / self.normal_size
+        self.comic_far = ratio < (COMIC_STOP if self.comic_far else COMIC_START)
+        if not self.comic_far:
+            return None
+        return min(self.zoom * ratio**-COMIC_POWER, COMIC_MAX_ZOOM)
 
     def _update_zoom(self, face, dt):
         """Zoom in only as far as it takes to frame a face near the edges."""
-        if face:
+        was_far = self.comic_far
+        punch = self._comic_zoom(face)
+        if punch:
+            self.zoom_target = punch
+        elif face:
+            if was_far:
+                self.zoom_target = self.zoom
             room = max(min(face[0], self.width - face[0]), 1.0)
             limit = self.zoom + (MAX_EXTRA_ZOOM if self.auto else 0.0)
             face_at = 0.5 - HEADROOM  # where the face should be, from the top
@@ -79,6 +112,8 @@ class Framer:
         elif self.lost_for > RECENTER_AFTER:
             self.zoom_target = self.zoom
         smooth = ZOOM_IN_TIME if self.zoom_target > self.current_zoom else ZOOM_OUT_TIME
+        if punch or was_far:
+            smooth = COMIC_TIME
         self.current_zoom, self.zoom_vel = smooth_damp(
             self.current_zoom, self.zoom_vel, self.zoom_target, dt, smooth
         )

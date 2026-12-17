@@ -115,3 +115,25 @@ def test_wide_eases_out_to_the_whole_picture():
     for _ in range(300):
         left, top, w, _h = f.widen(DT)
     assert abs(left) < 2 and abs(top) < 2 and abs(w - 2560) < 4
+
+
+def test_comic_zoom_punches_in_when_the_face_moves_away():
+    framer = Framer(2560, 1440)
+    framer.set_comic(True)
+    for _ in range(30):
+        framer.update((1280, 720, 300), 1 / 30)
+    normal = framer.current_zoom
+    for _ in range(30):
+        framer.update((1280, 720, 150), 1 / 30)
+    assert framer.current_zoom > normal * 2
+    for _ in range(60):
+        framer.update((1280, 720, 300), 1 / 30)
+    assert abs(framer.current_zoom - normal) < 0.1
+
+
+def test_without_comic_zoom_distance_changes_nothing():
+    framer = Framer(2560, 1440)
+    for width in (300, 150):
+        for _ in range(30):
+            framer.update((1280, 720, width), 1 / 30)
+    assert abs(framer.current_zoom - framer.zoom) < 0.01

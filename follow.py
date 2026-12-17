@@ -6,6 +6,7 @@
 """Reads the phone camera, follows the face, writes 1080p to a second virtual camera."""
 
 import argparse
+import os
 import queue
 import signal
 import subprocess
@@ -22,6 +23,8 @@ OUT_W, OUT_H = 1920, 1080
 DETECT_W = 480
 DETECT_EVERY = 3
 START_TIMEOUT = 20  # seconds for the phone picture to arrive
+# SIGUSR1 toggles comic zoom; the pid file says who to send it to.
+PID_FILE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "phonecam-follow.pid"
 
 
 def largest_face(detector, frame):
@@ -32,7 +35,7 @@ def largest_face(detector, frame):
     if faces is None:
         return None
     x, y, w, h = max(faces, key=lambda f: f[2] * f[3])[:4] / scale
-    return x + w / 2, y + h / 2
+    return x + w / 2, y + h / 2, w
 
 
 def open_source(path, alive=lambda: True):
@@ -64,6 +67,7 @@ class Camera:
         model = str(Path(__file__).with_name("face_yunet.onnx"))
         self.detector = cv2.FaceDetectorYN.create(model, "", (DETECT_W, 270), 0.7)
         self.framer, self.source, self.frame, self.face = None, None, None, None
+        self.comic = args.comic
         self.writer = subprocess.Popen(
             [
                 "ffmpeg",
@@ -123,6 +127,7 @@ class Camera:
             self.framer = Framer(
                 width, height, self.args.zoom, auto=not self.args.fixed_zoom
             )
+            self.framer.set_comic(self.comic)
         self.state = "live"
         self.last = time.monotonic()
 
@@ -139,6 +144,11 @@ class Camera:
         elif command in ("back", "front") and command != self.facing:
             self.facing = command
             self.connect()
+        elif command == "comic":
+            self.comic = not self.comic
+            if self.framer:
+                self.framer.set_comic(self.comic)
+            print(f"Comic zoom {'on' if self.comic else 'off'}")
         elif command == "retry":
             self.connect()
         elif command == "auto" and self.framer:
@@ -171,6 +181,12 @@ class Camera:
                 self.checks += 1
                 self.found += self.face is not None
             crop = self.framer.update(self.face, dt)
+            if self.comic and self.face and self.count % 30 == 0:
+                print(
+                    f"face {100 * self.face[2] / frame.shape[1]:.0f}% of width, "
+                    f"zoom {self.framer.current_zoom:.1f}x",
+                    flush=True,
+                )
         elif self.mode == "wide":
             crop = self.framer.widen(dt)
         else:
@@ -222,11 +238,16 @@ def main():
     parser.add_argument("--sink", default="/dev/video11")
     parser.add_argument("--zoom", type=float, default=1.25, help="resting zoom")
     parser.add_argument("--fixed-zoom", action="store_true", help="no automatic zoom")
+    parser.add_argument(
+        "--comic", action="store_true", help="punch in hard when you move away"
+    )
     parser.add_argument("--no-window", action="store_true")
     parser.add_argument("--seconds", type=float, help="stop after this long")
     args = parser.parse_args()
 
     camera = Camera(args)
+    signal.signal(signal.SIGUSR1, lambda *_: camera.commands.put("comic"))
+    PID_FILE.write_text(str(os.getpid()))
     try:
         if args.no_window:
             run_headless(camera, args.seconds)
@@ -235,6 +256,7 @@ def main():
 
             window.run(camera, args.seconds)
     finally:
+        PID_FILE.unlink(missing_ok=True)
         camera.close()
 
 
