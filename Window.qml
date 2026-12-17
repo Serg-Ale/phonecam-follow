@@ -6,7 +6,7 @@ import PhoneCam
 Window {
     id: win
     width: 960; height: 660
-    minimumWidth: 640; minimumHeight: 420
+    minimumWidth: 680; minimumHeight: 420
     visible: true
     title: "Phone Camera Follow"
     color: camera.colors.background
@@ -20,7 +20,7 @@ Window {
     component Chip: Rectangle {
         id: chip
         property string label
-        property string key
+        property string key: ""
         property bool active: false
         signal clicked()
         implicitWidth: Math.max(42, row.implicitWidth + 28); implicitHeight: 42
@@ -43,53 +43,57 @@ Window {
             Preview {
                 id: preview
                 anchors.fill: parent
+                visible: camera.state === "live"
                 Timer { interval: 33; running: true; repeat: true; onTriggered: preview.pull(camera) }
+            }
+            Column {
+                anchors.centerIn: parent; spacing: 16
+                width: Math.min(440, parent.width - 40)
+                visible: camera.state !== "live"
+                Text {
+                    width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+                    text: camera.state === "connecting" ? "Connecting to your phone…" : camera.message
+                    color: "#eeeef0"; font.pixelSize: 15
+                }
+                Chip { anchors.horizontalCenter: parent.horizontalCenter; visible: camera.state === "error"; label: "Retry"; onClicked: camera.send("retry") }
             }
         }
         Rectangle {
             Layout.fillWidth: true; implicitHeight: 4
-            color: camera.following ? win.accent : win.surface
+            color: camera.state === "live" && camera.mode === "follow" ? win.accent : win.surface
         }
-        Item {
-            Layout.fillWidth: true; implicitHeight: 92
-            Column {
-                anchors.left: parent.left; anchors.leftMargin: 22; anchors.verticalCenter: parent.verticalCenter
-                spacing: 4
-                Text {
-                    text: !camera.following ? "Frozen" : camera.faceFound ? "Following" : "Looking for you"
-                    color: win.fg; font.pixelSize: 14; font.weight: Font.DemiBold
-                }
-                Text { text: camera.size; color: win.muted; font.pixelSize: 12 }
+        ColumnLayout {
+            Layout.fillWidth: true; Layout.margins: 16; spacing: 12
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter; spacing: 8
+                Chip { label: "Follow me"; key: "F"; active: camera.mode === "follow"; onClicked: camera.send("follow") }
+                Chip { label: "Freeze here"; key: "F"; active: camera.mode === "freeze"; onClicked: camera.send("freeze") }
+                Chip { label: "Whole picture"; key: "W"; active: camera.mode === "wide"; onClicked: camera.send("wide") }
             }
-            Rectangle {
-                id: shutter
-                anchors.centerIn: parent
-                width: 64; height: 64; radius: 32
-                color: "transparent"; border.width: 3; border.color: win.fg
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: camera.following ? 50 : 22; height: width
-                    radius: camera.following ? width / 2 : Math.min(5, win.corner)
-                    color: win.accent
-                    Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                }
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: camera.send("follow") }
-            }
-            Row {
-                anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-                Chip { label: "−"; key: ""; onClicked: camera.send("zoom-") }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 8
+                Chip { label: "Back camera"; active: camera.facing === "back"; onClicked: camera.send("back") }
+                Chip { label: "Front camera"; key: "C"; active: camera.facing === "front"; onClicked: camera.send("front") }
                 Text {
-                    width: 46; horizontalAlignment: Text.AlignHCenter; anchors.verticalCenter: parent.verticalCenter
+                    Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                    text: camera.state !== "live" ? "" : camera.mode === "follow" && !camera.faceFound ? "Looking for you" : ""
+                    color: win.muted; font.pixelSize: 12
+                }
+                Text { text: "Zoom"; color: win.muted; font.pixelSize: 12 }
+                Chip { label: "−"; onClicked: camera.send("zoom-") }
+                Text {
+                    Layout.preferredWidth: 46; horizontalAlignment: Text.AlignHCenter
                     text: camera.zoom.toFixed(2) + "×"; color: win.fg; font.pixelSize: 13
                 }
-                Chip { label: "+"; key: ""; onClicked: camera.send("zoom+") }
+                Chip { label: "+"; onClicked: camera.send("zoom+") }
                 Chip { label: "Auto"; key: "A"; active: camera.auto; onClicked: camera.send("auto") }
             }
         }
     }
 
-    Shortcut { sequences: ["F", "Space"]; onActivated: camera.send("follow") }
+    Shortcut { sequences: ["F", "Space"]; onActivated: camera.send("toggle-freeze") }
+    Shortcut { sequence: "W"; onActivated: camera.send("wide") }
+    Shortcut { sequence: "C"; onActivated: camera.send(camera.facing === "back" ? "front" : "back") }
     Shortcut { sequence: "A"; onActivated: camera.send("auto") }
     Shortcut { sequences: ["+", "="]; onActivated: camera.send("zoom+") }
     Shortcut { sequence: "-"; onActivated: camera.send("zoom-") }

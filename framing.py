@@ -54,6 +54,7 @@ class Framer:
     def __init__(self, width, height, zoom=1.25, auto=True):
         self.width, self.height, self.zoom = width, height, zoom
         self.auto = auto
+        self.rest_zoom = zoom
         self.current_zoom, self.zoom_target, self.zoom_vel = zoom, zoom, 0.0
         self.x = Axis(width / 2, width / 2)
         self.y = Axis(height / 2, height / 2)
@@ -117,10 +118,36 @@ class Framer:
             axis.vel, axis.moving, axis.off_for = 0.0, False, 0.0
         return self._crop()
 
+    def set_auto(self, auto):
+        """Turning auto zoom off keeps the zoom you see; turning it on restores the resting one."""
+        if auto == self.auto:
+            return
+        if auto:
+            self.zoom = self.rest_zoom
+        else:
+            self.rest_zoom, self.zoom = self.zoom, self.current_zoom
+            self.zoom_target, self.zoom_vel = self.current_zoom, 0.0
+        self.auto = auto
+
     def change_zoom(self, delta, held=False):
-        self.zoom = min(max(self.zoom + delta, 1.0), 3.0)
+        """Choosing a zoom by hand takes over from auto zoom."""
+        self.set_auto(False)
+        self.zoom = self.zoom_target = min(max(self.zoom + delta, 1.0), 3.0)
         if held:  # nothing else moves the zoom while held, so apply it now
-            self.current_zoom = min(max(self.current_zoom + delta, 1.0), 3.0)
+            self.current_zoom = self.zoom
+
+    def widen(self, dt):
+        """Eases out to the whole picture."""
+        self.zoom_target, self.lost_for = 1.0, 0.0
+        self.current_zoom, self.zoom_vel = smooth_damp(
+            self.current_zoom, self.zoom_vel, 1.0, dt, ZOOM_IN_TIME
+        )
+        self.current_zoom = max(self.current_zoom, 1.0)
+        crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom
+        self.x.target, self.y.target = self.width / 2, self.height / 2
+        self.x.step(dt, crop_w / 2, self.width - crop_w / 2)
+        self.y.step(dt, crop_h / 2, self.height - crop_h / 2)
+        return self._crop()
 
     def _crop(self):
         crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom

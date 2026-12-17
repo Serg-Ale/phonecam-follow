@@ -87,3 +87,31 @@ def test_zoom_keys_work_while_held_and_stay_inside():
         and left + w <= 2560 + 1e-9
         and top + h <= 1440 + 1e-9
     )
+
+
+def test_turning_auto_zoom_off_keeps_the_zoom_you_see():
+    f = Framer(2560, 1440)
+    run(f, (2100, 640), 6)
+    seen = f.current_zoom
+    f.set_auto(False)
+    run(f, (2100, 640), 4)
+    assert abs(f.current_zoom - seen) < 1e-6
+    f.set_auto(True)
+    assert f.zoom == 1.25
+
+
+def test_zoom_by_hand_takes_over_from_auto():
+    f = Framer(2560, 1440)
+    run(f, (1280, 640), 2)
+    f.change_zoom(0.1)
+    run(f, (1280, 640), 6)
+    assert not f.auto
+    assert abs(f.current_zoom - 1.35) < 0.01
+
+
+def test_wide_eases_out_to_the_whole_picture():
+    f = Framer(2560, 1440)
+    run(f, (1700, 640), 4)
+    for _ in range(300):
+        left, top, w, _h = f.widen(DT)
+    assert abs(left) < 2 and abs(top) < 2 and abs(w - 2560) < 4

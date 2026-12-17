@@ -30,16 +30,22 @@ Connect the phone by USB, accept the debugging prompt on it, then:
 Pick **Phone Camera Follow** as the camera in your app. The first run asks for `sudo`
 to create the virtual cameras, `/dev/video10` and `/dev/video11`.
 
-The window follows your Omarchy theme, and its preview is mirrored. Keys (or click the controls):
+Everything is in the window, which follows your Omarchy theme. Its preview is mirrored.
 
-| Key | Action |
-|---|---|
-| `+` / `-` | change the resting zoom |
-| `a` | automatic zoom on/off |
-| `f` or Space | freeze the framing where it is / follow again |
-| `q` | quit |
+| Control | Key | What it does |
+|---|---|---|
+| Follow me | `F` | keeps your face framed |
+| Freeze here | `F` or Space | keeps the framing still |
+| Whole picture | `W` | shows everything the phone sees |
+| Back / Front camera | `C` | switches the phone camera |
+| Zoom − / + | `-` / `+` | picks a zoom by hand, turning Auto off |
+| Auto | `A` | zooms in by itself near the edges; off keeps the current zoom |
+| | `q` | quits |
 
-Options: `--zoom 1.25` sets the resting zoom, `--fixed-zoom` turns automatic zoom off.
+Options: `--zoom 1.25` sets the resting zoom, `--fixed-zoom` starts with automatic zoom off.
+
+To open it from your app launcher, create `~/.local/share/applications/phonecam-follow.desktop`
+with `Exec=` pointing to `run.sh`.
 
 ## Limits
 

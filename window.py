@@ -59,13 +59,15 @@ class Controller(QObject):
 
     colors = Property("QVariantMap", lambda self: self._colors, notify=themeChanged)
     radius = Property(int, lambda self: self._radius, notify=themeChanged)
-    following = Property(bool, lambda self: self.camera.follow, notify=changed)
-    auto = Property(bool, lambda self: self.camera.framer.auto, notify=changed)
-    zoom = Property(float, lambda self: self.camera.framer.current_zoom, notify=changed)
+    mode = Property(str, lambda self: self.camera.mode, notify=changed)
+    facing = Property(str, lambda self: self.camera.facing, notify=changed)
+    state = Property(str, lambda self: self.camera.state, notify=changed)
+    message = Property(str, lambda self: self.camera.message, notify=changed)
+    auto = Property(bool, lambda self: self.camera.auto, notify=changed)
+    zoom = Property(float, lambda self: self.camera.zoom, notify=changed)
     faceFound = Property(
         bool, lambda self: self.camera.face is not None, notify=changed
     )
-    size = Property(str, lambda self: self.camera.size, constant=True)
 
     @Slot(str)
     def send(self, command):
@@ -93,11 +95,14 @@ def run(camera, seconds=None):
     stop = threading.Event()
 
     def capture():
+        camera.connect()
         start = time.monotonic()
         while not stop.is_set():
             out = camera.step()
-            if out is None or (seconds and time.monotonic() - start >= seconds):
-                break
+            if seconds and time.monotonic() - start >= seconds:
+                stop.set()
+            if out is None:
+                continue
             small = cv2.resize(out, PREVIEW, interpolation=cv2.INTER_AREA)
             controller.image = QImage(
                 small.data,
@@ -106,7 +111,6 @@ def run(camera, seconds=None):
                 3 * PREVIEW[0],
                 QImage.Format.Format_BGR888,
             ).copy()
-        stop.set()
 
     def refresh():
         if stop.is_set():
@@ -126,5 +130,5 @@ def run(camera, seconds=None):
         app.exec()
     finally:
         stop.set()
-        worker.join(timeout=5)
+        worker.join(timeout=30)
         del engine
