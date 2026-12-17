@@ -20,6 +20,7 @@ OUT_W, OUT_H = 1920, 1080
 DETECT_W = 480
 DETECT_EVERY = 3
 WINDOW = "Phone Camera Follow"
+START_TIMEOUT = 20  # seconds for the phone picture to arrive
 
 
 def largest_face(detector, frame):
@@ -33,6 +34,22 @@ def largest_face(detector, frame):
     return x + w / 2, y + h / 2
 
 
+def open_source(path):
+    """Waits for the first frame: the phone takes a few seconds to start sending."""
+    deadline = time.monotonic() + START_TIMEOUT
+    while True:
+        source = cv2.VideoCapture(path, cv2.CAP_V4L2)
+        ok, frame = source.read()
+        if ok:
+            return source, frame
+        source.release()
+        if time.monotonic() > deadline:
+            raise SystemExit(
+                f"No picture on {path}. Is the phone unlocked and connected?"
+            )
+        time.sleep(0.5)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default="/dev/video10")
@@ -43,10 +60,9 @@ def main():
     parser.add_argument("--seconds", type=float, help="stop after this long")
     args = parser.parse_args()
 
-    source = cv2.VideoCapture(args.source, cv2.CAP_V4L2)
-    ok, frame = source.read()
-    if not ok:
-        raise SystemExit(f"No picture on {args.source}. Is Phone Camera open?")
+    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
+    source, frame = open_source(args.source)
+    ok = True
     height, width = frame.shape[:2]
     print(f"Source {width}x{height} -> {args.sink} {OUT_W}x{OUT_H}")
     print(
