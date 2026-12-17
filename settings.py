@@ -17,7 +17,7 @@ DEFAULTS = {
     "auto": True,
     "quality": "1080p",
     "fps": 30,
-    "mirror": True,  # show the phone screen on the computer
+    "mirror": False,  # show the phone screen on the computer
     "notify": True,  # offer to open the webcam when the phone is plugged in
 }
 CHOICES = {

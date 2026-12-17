@@ -29,8 +29,8 @@ starts a small service that offers to open the webcam when you plug the phone in
 ## Use
 
 Press **Super+Alt+C**, or click the notification after plugging in the phone. The app waits
-for the phone, wakes it, shows its screen on your computer and starts the camera. With a
-PIN or pattern, unlock the phone yourself, on it or in the mirror window.
+for the phone, wakes it and starts the camera. With a PIN or pattern, unlock the phone
+yourself, or press `P` to see its screen on your computer and unlock it there.
 
 Pick **Phone Camera Follow** as the camera in your app. Your choices are remembered.
 

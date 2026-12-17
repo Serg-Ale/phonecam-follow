@@ -13,4 +13,4 @@ def test_saved_values_come_back_and_bad_ones_do_not(tmp_path):
     settings.save({"mode": "normal", "fps": 500, "zoom": 1.6, "mirror": "yes"}, path)
     loaded = settings.load(path)
     assert loaded["mode"] == "normal" and loaded["zoom"] == 1.6
-    assert loaded["fps"] == 30 and loaded["mirror"] is True
+    assert loaded["fps"] == 30 and loaded["mirror"] is False
