@@ -10,20 +10,20 @@ def run(framer, face, seconds):
 
 
 def test_brief_head_movements_are_ignored():
-    f = Framer(2560, 1440)
+    f = Framer(2560, 1440, zoom=1.4, auto=False)
     start = run(f, (1280, 640), 3)[-1]
     assert run(f, (1330, 650), 1)[-1] == start
 
 
 def test_staying_slightly_off_center_gets_centered():
-    f = Framer(2560, 1440)
+    f = Framer(2560, 1440, zoom=1.4, auto=False)
     run(f, (1280, 640), 3)
     left, _, w, _ = run(f, (1350, 640), 6)[-1]
     assert abs(left + w / 2 - 1350) < 2
 
 
 def test_follows_smoothly_without_overshoot():
-    f = Framer(2560, 1440)
+    f = Framer(2560, 1440, zoom=1.4, auto=False)
     lefts = [c[0] for c in run(f, (1600, 640), 4)]
     assert all(b >= a for a, b in pairwise(lefts))
     assert max(b - a for a, b in pairwise(lefts)) < 30
@@ -32,7 +32,7 @@ def test_follows_smoothly_without_overshoot():
 
 
 def test_crop_stays_inside_frame():
-    f = Framer(2560, 1440)
+    f = Framer(2560, 1440, zoom=1.4, auto=False)
     for left, top, w, h in run(f, (2559, 0), 5):
         assert (
             left >= 0 and top >= -1e-9 and left + w <= 2560 + 1e-9 and top + h <= 1440
@@ -40,8 +40,29 @@ def test_crop_stays_inside_frame():
 
 
 def test_holds_then_recenters_when_face_is_lost():
-    f = Framer(2560, 1440)
+    f = Framer(2560, 1440, zoom=1.4, auto=False)
     held = run(f, (1700, 640), 4)[-1]
     assert abs(run(f, None, 2)[-1][0] - held[0]) < 2
     left, _, w, _ = run(f, None, 6)[-1]
     assert abs(left + w / 2 - 1280) < 5
+
+
+def test_auto_zoom_centers_a_face_near_the_edge():
+    f = Framer(2560, 1440)
+    left, _, w, _ = run(f, (1700, 640), 6)[-1]
+    assert f.current_zoom > 1.4
+    assert abs(left + w / 2 - 1700) < 10
+
+
+def test_auto_zoom_is_capped_and_returns():
+    f = Framer(2560, 1440)
+    run(f, (2500, 640), 6)
+    assert f.current_zoom <= 1.25 + 0.45 + 1e-6
+    run(f, (1280, 640), 12)
+    assert abs(f.current_zoom - 1.25) < 0.01
+
+
+def test_auto_zoom_frames_a_face_low_in_the_picture():
+    f = Framer(2560, 1440)
+    _, top, _, h = run(f, (1280, 940), 8)[-1]
+    assert abs((940 - top) / h - 0.42) < 0.02

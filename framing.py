@@ -7,6 +7,11 @@ SETTLE = 0.012
 PATIENCE = 1.2  # seconds slightly off-center before we correct it anyway
 SMOOTH_TIME = 0.35  # seconds, roughly, to catch up
 RECENTER_AFTER = 3.0  # seconds without a face
+MAX_EXTRA_ZOOM = 0.45  # how far auto zoom may go beyond the chosen zoom
+ZOOM_IN_TIME = 0.6
+ZOOM_OUT_TIME = 1.4
+ZOOM_MARGIN = 0.08  # ignore smaller zoom changes, so the picture does not breathe
+HEADROOM = 0.08  # the face sits this far above the middle of the crop
 
 
 def smooth_damp(pos, vel, target, dt, smooth_time=SMOOTH_TIME):
@@ -38,38 +43,62 @@ class Axis:
         if self.moving:
             self.target = wanted
 
-    def step(self, dt):
-        self.pos, self.vel = smooth_damp(self.pos, self.vel, self.target, dt)
+    def step(self, dt, low, high):
+        # The target itself is kept, so it is reached once zooming in makes room.
+        goal = min(max(self.target, low), high)
+        self.pos, self.vel = smooth_damp(self.pos, self.vel, goal, dt)
+        self.pos = min(max(self.pos, low), high)
 
 
 class Framer:
-    def __init__(self, width, height, zoom=1.4):
+    def __init__(self, width, height, zoom=1.25, auto=True):
         self.width, self.height, self.zoom = width, height, zoom
+        self.auto = auto
+        self.current_zoom, self.zoom_target, self.zoom_vel = zoom, zoom, 0.0
         self.x = Axis(width / 2, width / 2)
         self.y = Axis(height / 2, height / 2)
         self.lost_for = 0.0
+
+    def _update_zoom(self, face, dt):
+        """Zoom in only as far as it takes to frame a face near the edges."""
+        if face:
+            room = max(min(face[0], self.width - face[0]), 1.0)
+            limit = self.zoom + (MAX_EXTRA_ZOOM if self.auto else 0.0)
+            face_at = 0.5 - HEADROOM  # where the face should be, from the top
+            above = max(face[1], 1.0)
+            below = max(self.height - face[1], 1.0)
+            needed = max(
+                self.width / (2 * room),
+                self.height * face_at / above,
+                self.height * (1 - face_at) / below,
+            )
+            needed = min(max(needed, self.zoom), limit)
+            if abs(needed - self.zoom_target) > ZOOM_MARGIN or needed == self.zoom:
+                self.zoom_target = needed
+        elif self.lost_for > RECENTER_AFTER:
+            self.zoom_target = self.zoom
+        smooth = ZOOM_IN_TIME if self.zoom_target > self.current_zoom else ZOOM_OUT_TIME
+        self.current_zoom, self.zoom_vel = smooth_damp(
+            self.current_zoom, self.zoom_vel, self.zoom_target, dt, smooth
+        )
+        self.current_zoom = max(self.current_zoom, 1.0)
 
     def update(self, face, dt):
         """face is (center_x, center_y) in source pixels, or None.
 
         Returns the crop as (left, top, width, height), floats, inside the frame.
         """
-        crop_w, crop_h = self.width / self.zoom, self.height / self.zoom
+        self._update_zoom(face, dt)
+        crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom
         if face:
             self.lost_for = 0.0
             self.x.aim(face[0], crop_w, dt)
             # Keep the face a bit above the middle, as a person would frame it.
-            self.y.aim(face[1] + 0.08 * crop_h, crop_h, dt)
+            self.y.aim(face[1] + HEADROOM * crop_h, crop_h, dt)
         else:
             self.lost_for += dt
             if self.lost_for > RECENTER_AFTER:
                 self.x.target, self.y.target = self.width / 2, self.height / 2
-        # A target outside the reachable area would make the motion hit a wall.
-        for axis, size, crop in (
-            (self.x, self.width, crop_w),
-            (self.y, self.height, crop_h),
-        ):
-            axis.target = min(max(axis.target, crop / 2), size - crop / 2)
-            axis.step(dt)
-            axis.pos = min(max(axis.pos, crop / 2), size - crop / 2)
+        self.x.step(dt, crop_w / 2, self.width - crop_w / 2)
+        self.y.step(dt, crop_h / 2, self.height - crop_h / 2)
         return self.x.pos - crop_w / 2, self.y.pos - crop_h / 2, crop_w, crop_h

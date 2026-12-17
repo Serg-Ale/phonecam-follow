@@ -37,7 +37,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default="/dev/video10")
     parser.add_argument("--sink", default="/dev/video11")
-    parser.add_argument("--zoom", type=float, default=1.4)
+    parser.add_argument("--zoom", type=float, default=1.25, help="resting zoom")
+    parser.add_argument("--fixed-zoom", action="store_true", help="no automatic zoom")
     parser.add_argument("--no-window", action="store_true")
     parser.add_argument("--seconds", type=float, help="stop after this long")
     args = parser.parse_args()
@@ -48,11 +49,13 @@ def main():
         raise SystemExit(f"No picture on {args.source}. Is Phone Camera open?")
     height, width = frame.shape[:2]
     print(f"Source {width}x{height} -> {args.sink} {OUT_W}x{OUT_H}")
-    print("Keys in the preview window: + / - zoom, f follow on/off, q quit")
+    print(
+        "Keys in the preview window: + / - zoom, a auto zoom on/off, f follow on/off, q quit"
+    )
 
     model = str(Path(__file__).with_name("face_yunet.onnx"))
     detector = cv2.FaceDetectorYN.create(model, "", (DETECT_W, 270), 0.7)
-    framer = Framer(width, height, args.zoom)
+    framer = Framer(width, height, args.zoom, auto=not args.fixed_zoom)
     writer = subprocess.Popen(
         [
             "ffmpeg",
@@ -106,6 +109,8 @@ def main():
                     framer.zoom = min(framer.zoom + 0.1, 3.0)
                 elif key == ord("-"):
                     framer.zoom = max(framer.zoom - 0.1, 1.0)
+                elif key == ord("a"):
+                    framer.auto = not framer.auto
                 elif key == ord("f"):
                     follow = not follow
                     face = None
