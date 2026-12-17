@@ -1,0 +1,129 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["numpy", "opencv-python"]
+# ///
+"""Reads the phone camera, follows the face, writes 1080p to a second virtual camera."""
+
+import argparse
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from framing import Framer
+
+OUT_W, OUT_H = 1920, 1080
+DETECT_W = 480
+DETECT_EVERY = 3
+WINDOW = "Phone Camera Follow"
+
+
+def largest_face(detector, frame):
+    scale = DETECT_W / frame.shape[1]
+    small = cv2.resize(frame, (DETECT_W, round(frame.shape[0] * scale)))
+    detector.setInputSize((small.shape[1], small.shape[0]))
+    _, faces = detector.detect(small)
+    if faces is None:
+        return None
+    x, y, w, h = max(faces, key=lambda f: f[2] * f[3])[:4] / scale
+    return x + w / 2, y + h / 2
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", default="/dev/video10")
+    parser.add_argument("--sink", default="/dev/video11")
+    parser.add_argument("--zoom", type=float, default=1.4)
+    parser.add_argument("--no-window", action="store_true")
+    parser.add_argument("--seconds", type=float, help="stop after this long")
+    args = parser.parse_args()
+
+    source = cv2.VideoCapture(args.source, cv2.CAP_V4L2)
+    ok, frame = source.read()
+    if not ok:
+        raise SystemExit(f"No picture on {args.source}. Is Phone Camera open?")
+    height, width = frame.shape[:2]
+    print(f"Source {width}x{height} -> {args.sink} {OUT_W}x{OUT_H}")
+    print("Keys in the preview window: + / - zoom, f follow on/off, q quit")
+
+    model = str(Path(__file__).with_name("face_yunet.onnx"))
+    detector = cv2.FaceDetectorYN.create(model, "", (DETECT_W, 270), 0.7)
+    framer = Framer(width, height, args.zoom)
+    writer = subprocess.Popen(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "yuv420p",
+            "-video_size",
+            f"{OUT_W}x{OUT_H}",
+            "-framerate",
+            "30",
+            "-i",
+            "-",
+            "-f",
+            "v4l2",
+            args.sink,
+        ],
+        stdin=subprocess.PIPE,
+    )
+
+    stop = []
+    signal.signal(signal.SIGINT, lambda *_: stop.append(True))
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(True))
+    follow, face, count, found, checks, busy = True, None, 0, 0, 0, 0.0
+    start = last = time.monotonic()
+    try:
+        while ok and not stop:
+            now = time.monotonic()
+            dt, last = min(now - last, 0.1), now
+            if count % DETECT_EVERY == 0:
+                face = largest_face(detector, frame) if follow else None
+                checks += 1
+                found += face is not None
+            left, top, crop_w, _ = framer.update(face, dt)
+            # Sub-pixel crop, so slow moves do not judder.
+            scale = OUT_W / crop_w
+            matrix = np.float32([[scale, 0, -left * scale], [0, scale, -top * scale]])
+            out = cv2.warpAffine(frame, matrix, (OUT_W, OUT_H), flags=cv2.INTER_LINEAR)
+            writer.stdin.write(cv2.cvtColor(out, cv2.COLOR_BGR2YUV_I420).tobytes())
+            if not args.no_window:
+                cv2.imshow(WINDOW, cv2.flip(cv2.resize(out, (640, 360)), 1))
+                key = cv2.waitKey(1) & 0xFF
+                if (
+                    key == ord("q")
+                    or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1
+                ):
+                    break
+                if key in (ord("+"), ord("=")):
+                    framer.zoom = min(framer.zoom + 0.1, 3.0)
+                elif key == ord("-"):
+                    framer.zoom = max(framer.zoom - 0.1, 1.0)
+                elif key == ord("f"):
+                    follow = not follow
+                    face = None
+            busy += time.monotonic() - now
+            count += 1
+            if args.seconds and now - start >= args.seconds:
+                break
+            ok, frame = source.read()
+    finally:
+        writer.stdin.close()
+        writer.wait(timeout=5)
+        source.release()
+        elapsed = time.monotonic() - start
+        print(
+            f"{count / elapsed:.1f} fps, {1000 * busy / max(count, 1):.1f} ms per frame, "
+            f"face found in {found}/{checks} checks"
+        )
+
+
+if __name__ == "__main__":
+    main()
