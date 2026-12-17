@@ -171,11 +171,11 @@ class Framer:
         if held:  # nothing else moves the zoom while held, so apply it now
             self.current_zoom = self.zoom
 
-    def widen(self, dt):
-        """Eases out to the whole picture."""
-        self.zoom_target, self.lost_for = 1.0, 0.0
+    def center(self, zoom, dt):
+        """Eases to the middle of the picture at this zoom, ignoring any face."""
+        self.zoom_target, self.lost_for = zoom, 0.0
         self.current_zoom, self.zoom_vel = smooth_damp(
-            self.current_zoom, self.zoom_vel, 1.0, dt, ZOOM_IN_TIME
+            self.current_zoom, self.zoom_vel, zoom, dt, ZOOM_IN_TIME
         )
         self.current_zoom = max(self.current_zoom, 1.0)
         crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom

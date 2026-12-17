@@ -65,6 +65,14 @@ class Controller(QObject):
     message = Property(str, lambda self: self.camera.message, notify=changed)
     auto = Property(bool, lambda self: self.camera.auto, notify=changed)
     zoom = Property(float, lambda self: self.camera.zoom, notify=changed)
+    quality = Property(
+        str, lambda self: self.camera.settings["quality"], notify=changed
+    )
+    fps = Property(int, lambda self: self.camera.settings["fps"], notify=changed)
+    mirror = Property(bool, lambda self: self.camera.settings["mirror"], notify=changed)
+    notifyPlug = Property(
+        bool, lambda self: self.camera.settings["notify"], notify=changed
+    )
     faceFound = Property(
         bool, lambda self: self.camera.face is not None, notify=changed
     )

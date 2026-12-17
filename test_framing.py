@@ -109,11 +109,11 @@ def test_zoom_by_hand_takes_over_from_auto():
     assert abs(f.current_zoom - 1.35) < 0.01
 
 
-def test_wide_eases_out_to_the_whole_picture():
+def test_center_eases_out_to_the_whole_picture():
     f = Framer(2560, 1440)
     run(f, (1700, 640), 4)
     for _ in range(300):
-        left, top, w, _h = f.widen(DT)
+        left, top, w, _h = f.center(1.0, DT)
     assert abs(left) < 2 and abs(top) < 2 and abs(w - 2560) < 4
 
 

@@ -1,19 +1,74 @@
-"""Runs scrcpy, which puts the phone camera on a virtual camera device."""
+"""Talks to the phone: is it there, wake it, show its screen, stream its camera."""
 
 import subprocess
 import tempfile
+
+MIRROR_TITLE = "Phone screen"
 
 
 class PhoneError(Exception):
     pass
 
 
+def _adb(*args):
+    try:
+        return subprocess.run(
+            ["adb", *args], check=False, capture_output=True, text=True, timeout=5
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def parse_devices(output):
+    """(state, serial) from `adb devices`: a ready phone wins over an unauthorized one."""
+    rows = [line.split() for line in output.splitlines()[1:]]
+    for wanted in ("device", "unauthorized"):
+        for row in rows:
+            if len(row) >= 2 and row[1] == wanted:
+                return wanted, row[0]
+    return "none", None
+
+
 class Phone:
     def __init__(self, device="/dev/video10"):
-        self.device = device
-        self.process, self.log = None, None
+        self.device, self.serial = device, None
+        self.process, self.log, self.mirror = None, None, None
 
-    def start(self, facing):
+    def state(self):
+        state, self.serial = parse_devices(_adb("devices"))
+        return state
+
+    def wake(self):
+        """Wakes and unlocks. With a PIN or pattern it stops at the lock screen."""
+        _adb("-s", self.serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
+        _adb("-s", self.serial, "shell", "wm", "dismiss-keyguard")
+
+    def show_screen(self):
+        running = subprocess.run(
+            ["pgrep", "-f", f"scrcpy .*--window-title={MIRROR_TITLE}"],
+            check=False,
+            capture_output=True,
+        )
+        if running.returncode == 0 or not self.serial:
+            return
+        self.mirror = subprocess.Popen(
+            [
+                "scrcpy",
+                f"--serial={self.serial}",
+                "--no-audio",
+                "--stay-awake",
+                f"--window-title={MIRROR_TITLE}",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def hide_screen(self):
+        """Closes the mirror, if this app is the one that opened it."""
+        _stop(self.mirror)
+        self.mirror = None
+
+    def start(self, facing, size, fps):
         self.stop()
         # An app still holding the device keeps its old resolution, and no picture arrives.
         holders = subprocess.run(
@@ -34,10 +89,11 @@ class Phone:
         self.process = subprocess.Popen(
             [
                 "scrcpy",
+                f"--serial={self.serial}",
                 "--video-source=camera",
                 f"--camera-facing={facing}",
-                "--camera-size=2560x1440",
-                "--camera-fps=30",
+                f"--camera-size={size}",
+                f"--camera-fps={fps}",
                 "--video-bit-rate=24M",
                 f"--v4l2-sink={self.device}",
                 "--no-audio",
@@ -60,13 +116,17 @@ class Phone:
         return "No picture from the phone. Is it unlocked and connected?"
 
     def stop(self):
-        if self.process:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
+        _stop(self.process)
         if self.log:
             self.log.close()
         self.process, self.log = None, None
+
+
+def _stop(process):
+    if process:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()

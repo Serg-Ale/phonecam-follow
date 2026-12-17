@@ -5,8 +5,8 @@ import PhoneCam
 
 Window {
     id: win
-    width: 960; height: 660
-    minimumWidth: 680; minimumHeight: 420
+    width: 960; height: 720
+    minimumWidth: 780; minimumHeight: 480
     visible: true
     title: "Phone Camera Follow"
     color: camera.colors.background
@@ -68,7 +68,7 @@ Window {
                 Layout.alignment: Qt.AlignHCenter; spacing: 8
                 Chip { label: "Follow me"; key: "F"; active: camera.mode === "follow"; onClicked: camera.send("follow") }
                 Chip { label: "Freeze here"; key: "F"; active: camera.mode === "freeze"; onClicked: camera.send("freeze") }
-                Chip { label: "Whole picture"; key: "W"; active: camera.mode === "wide"; onClicked: camera.send("wide") }
+                Chip { label: "Normal"; key: "N"; active: camera.mode === "normal"; onClicked: camera.send("normal") }
             }
             RowLayout {
                 Layout.fillWidth: true; spacing: 8
@@ -76,7 +76,7 @@ Window {
                 Chip { label: "Front camera"; key: "C"; active: camera.facing === "front"; onClicked: camera.send("front") }
                 Text {
                     Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
-                    text: camera.state !== "live" ? "" : camera.mode === "follow" && !camera.faceFound ? "Looking for you" : ""
+                    text: camera.state !== "live" ? "" : camera.message !== "" ? camera.message : camera.mode === "follow" && !camera.faceFound ? "Looking for you" : ""
                     color: win.muted; font.pixelSize: 12
                 }
                 Text { text: "Zoom"; color: win.muted; font.pixelSize: 12 }
@@ -86,13 +86,27 @@ Window {
                     text: camera.zoom.toFixed(2) + "×"; color: win.fg; font.pixelSize: 13
                 }
                 Chip { label: "+"; onClicked: camera.send("zoom+") }
-                Chip { label: "Auto"; key: "A"; active: camera.auto; onClicked: camera.send("auto") }
+                Chip { label: "Auto"; key: "A"; visible: camera.mode !== "normal"; active: camera.auto; onClicked: camera.send("auto") }
+            }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 8
+                Chip { label: "1080p"; active: camera.quality === "1080p"; onClicked: camera.send("1080p") }
+                Chip { label: "720p"; active: camera.quality === "720p"; onClicked: camera.send("720p") }
+                Item { implicitWidth: 8 }
+                Repeater {
+                    model: [30, 24, 15]
+                    Chip { required property int modelData; label: modelData + " fps"; active: camera.fps === modelData; onClicked: camera.send("fps:" + modelData) }
+                }
+                Item { Layout.fillWidth: true }
+                Chip { label: "Phone screen"; key: "P"; active: camera.mirror; onClicked: camera.send("mirror") }
+                Chip { label: "Notify on plug"; active: camera.notifyPlug; onClicked: camera.send("notify") }
             }
         }
     }
 
     Shortcut { sequences: ["F", "Space"]; onActivated: camera.send("toggle-freeze") }
-    Shortcut { sequence: "W"; onActivated: camera.send("wide") }
+    Shortcut { sequence: "N"; onActivated: camera.send("normal") }
+    Shortcut { sequence: "P"; onActivated: camera.send("mirror") }
     Shortcut { sequence: "C"; onActivated: camera.send(camera.facing === "back" ? "front" : "back") }
     Shortcut { sequence: "A"; onActivated: camera.send("auto") }
     Shortcut { sequences: ["+", "="]; onActivated: camera.send("zoom+") }

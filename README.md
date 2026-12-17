@@ -1,51 +1,65 @@
 # phonecam-follow
 
-A webcam that follows your face, using an Android phone as the camera. It crops a 1440p
-phone picture to 1080p, pans and zooms gently to keep you framed, and shows up as a
-virtual camera called **Phone Camera Follow**. Everything runs on your computer.
+Your Android phone as a webcam on Linux, one that can follow your face.
 
-Built and tested on [Omarchy](https://omarchy.org) (Arch Linux, Hyprland) with
-Monologue. Other Linux setups and apps are untested.
+Good webcams are expensive and the phone in your pocket has a better camera. This crops
+its 1440p picture to 1080p, pans and zooms gently to keep you framed (or just stays still),
+and shows up as a virtual camera called **Phone Camera Follow**. Everything runs on your
+computer.
 
-## Requirements
+Built and tested on [Omarchy](https://omarchy.org) (Arch Linux, Hyprland).
 
-- An Android phone, version 12 or newer, with USB debugging turned on
-- These packages:
+## Install
+
+You need an Android phone, version 12 or newer, with USB debugging turned on, and the
+kernel headers package (`linux-headers` on stock Arch).
 
 ```bash
-sudo pacman -S --needed scrcpy android-tools v4l2loopback-dkms v4l2loopback-utils v4l-utils ffmpeg uv
+git clone https://github.com/Serg-Ale/phonecam-follow
+cd phonecam-follow
+./install.sh
 ```
 
-`v4l2loopback-dkms` also needs the headers package for your kernel (`linux-headers` on stock Arch).
+It installs the packages, creates the two virtual cameras (`/dev/video10` and
+`/dev/video11`), adds the app to your launcher, binds **Super+Alt+C** if it is free, and
+starts a small service that offers to open the webcam when you plug the phone in.
+
+`--no-system` skips the packages and `/etc`; `--no-keybinding` leaves Hyprland alone.
 
 ## Use
 
-Connect the phone by USB, accept the debugging prompt on it, then:
+Press **Super+Alt+C**, or click the notification after plugging in the phone. The app waits
+for the phone, wakes it, shows its screen on your computer and starts the camera. With a
+PIN or pattern, unlock the phone yourself, on it or in the mirror window.
 
-```bash
-./run.sh           # back camera
-./run.sh --front   # front camera
-```
-
-Pick **Phone Camera Follow** as the camera in your app. The first run asks for `sudo`
-to create the virtual cameras, `/dev/video10` and `/dev/video11`.
-
-Everything is in the window, which follows your Omarchy theme. Its preview is mirrored.
+Pick **Phone Camera Follow** as the camera in your app. Your choices are remembered.
 
 | Control | Key | What it does |
 |---|---|---|
 | Follow me | `F` | keeps your face framed |
 | Freeze here | `F` or Space | keeps the framing still |
-| Whole picture | `W` | shows everything the phone sees |
+| Normal | `N` | a plain centered camera; zoom 1.00 shows everything |
 | Back / Front camera | `C` | switches the phone camera |
 | Zoom − / + | `-` / `+` | picks a zoom by hand, turning Auto off |
 | Auto | `A` | zooms in by itself near the edges; off keeps the current zoom |
+| 1080p / 720p, 30 / 24 / 15 fps | | output quality |
+| Phone screen | `P` | shows or hides the mirror |
+| Notify on plug | | turns the notification on or off |
 | | `q` | quits |
 
-Options: `--zoom 1.25` sets the resting zoom, `--fixed-zoom` starts with automatic zoom off.
+Close the apps using the camera before changing quality: they keep the old size.
 
-To open it from your app launcher, create `~/.local/share/applications/phonecam-follow.desktop`
-with `Exec=` pointing to `run.sh`.
+## Uninstall
+
+```bash
+systemctl --user disable --now phonecam-follow-watch
+rm ~/.config/systemd/user/phonecam-follow-watch.service
+rm ~/.local/share/applications/phonecam-follow.desktop
+rm -r ~/.config/phonecam-follow
+sudo rm /etc/modules-load.d/phonecam-follow.conf /etc/modprobe.d/phonecam-follow.conf
+```
+
+Then remove the `phonecam-follow` lines from `~/.config/hypr/bindings.lua`.
 
 ## Limits
 
