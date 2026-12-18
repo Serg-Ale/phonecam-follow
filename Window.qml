@@ -87,6 +87,7 @@ Window {
                 }
                 Chip { label: "+"; onClicked: camera.send("zoom+") }
                 Chip { label: "Auto"; key: "A"; visible: camera.mode !== "normal"; active: camera.auto; onClicked: camera.send("auto") }
+                Chip { label: "Comic zoom"; key: "Z"; active: camera.comic; onClicked: camera.send("comic") }
             }
             RowLayout {
                 Layout.fillWidth: true; spacing: 8
@@ -98,6 +99,7 @@ Window {
                     Chip { required property int modelData; label: modelData + " fps"; active: camera.fps === modelData; onClicked: camera.send("fps:" + modelData) }
                 }
                 Item { Layout.fillWidth: true }
+                Chip { label: "Grid"; key: "G"; active: camera.grid; onClicked: camera.send("grid") }
                 Chip { label: "Phone screen"; key: "P"; active: camera.mirror; onClicked: camera.send("mirror") }
                 Chip { label: "Notify on plug"; active: camera.notifyPlug; onClicked: camera.send("notify") }
             }
@@ -109,6 +111,8 @@ Window {
     Shortcut { sequence: "P"; onActivated: camera.send("mirror") }
     Shortcut { sequence: "C"; onActivated: camera.send(camera.facing === "back" ? "front" : "back") }
     Shortcut { sequence: "A"; onActivated: camera.send("auto") }
+    Shortcut { sequence: "G"; onActivated: camera.send("grid") }
+    Shortcut { sequence: "Z"; onActivated: camera.send("comic") }
     Shortcut { sequences: ["+", "="]; onActivated: camera.send("zoom+") }
     Shortcut { sequence: "-"; onActivated: camera.send("zoom-") }
     Shortcut { sequence: "Q"; onActivated: win.close() }

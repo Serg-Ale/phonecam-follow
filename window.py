@@ -6,14 +6,15 @@ import time
 from pathlib import Path
 
 import cv2
-from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication, QImage
+from PySide6.QtCore import Property, QObject, QPointF, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QPen
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
 from PySide6.QtQuick import QQuickPaintedItem
 
 import theme
 
-PREVIEW = (1280, 720)
+PREVIEW = (960, 540)
+PREVIEW_EVERY = 2  # the preview does not need every frame the camera sends
 
 
 class Preview(QQuickPaintedItem):
@@ -22,12 +23,14 @@ class Preview(QQuickPaintedItem):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.image = QImage()
+        self.grid, self.dot = False, None
 
     @Slot(QObject)
     def pull(self, controller):
+        self.grid, self.dot = controller.camera.settings["grid"], controller.dot
         if controller.image is not None:
             self.image = controller.image
-            self.update()
+        self.update()
 
     def paint(self, painter):
         if self.image.isNull():
@@ -44,6 +47,26 @@ class Preview(QQuickPaintedItem):
             0,
             self.image.scaled(size, mode=Qt.TransformationMode.SmoothTransformation),
         )
+        if self.grid:
+            self.draw_grid(painter, size)
+
+    def draw_grid(self, painter, size):
+        """Thirds and a center cross, plus a dot on the face. Drawn over the image
+        (painter is mirrored here), so none of it reaches the video."""
+        w, h = size.width(), size.height()
+        painter.setRenderHint(painter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(255, 255, 255, 110), 1))
+        for i in (1, 2):
+            painter.drawLine(w * i // 3, 0, w * i // 3, h)
+            painter.drawLine(0, h * i // 3, w, h * i // 3)
+        painter.setPen(QPen(QColor(255, 255, 255, 190), 1))
+        painter.drawLine(w // 2 - 8, h // 2, w // 2 + 8, h // 2)
+        painter.drawLine(w // 2, h // 2 - 8, w // 2, h // 2 + 8)
+        if self.dot:
+            painter.setPen(QPen(QColor(0, 0, 0, 160), 2))
+            painter.setBrush(QColor(255, 80, 80, 230))
+            # The picture is mirrored, so the dot is too: mirrored painter, same x.
+            painter.drawEllipse(QPointF(self.dot[0] * w, self.dot[1] * h), 6, 6)
 
 
 class Controller(QObject):
@@ -64,6 +87,7 @@ class Controller(QObject):
     state = Property(str, lambda self: self.camera.state, notify=changed)
     message = Property(str, lambda self: self.camera.message, notify=changed)
     auto = Property(bool, lambda self: self.camera.auto, notify=changed)
+    comic = Property(bool, lambda self: self.camera.comic, notify=changed)
     zoom = Property(float, lambda self: self.camera.zoom, notify=changed)
     quality = Property(
         str, lambda self: self.camera.settings["quality"], notify=changed
@@ -76,6 +100,12 @@ class Controller(QObject):
     faceFound = Property(
         bool, lambda self: self.camera.face is not None, notify=changed
     )
+
+    @Property("QVariant", notify=changed)
+    def dot(self):
+        return self.camera.face_dot
+
+    grid = Property(bool, lambda self: self.camera.settings["grid"], notify=changed)
 
     @Slot(str)
     def send(self, command):
@@ -103,6 +133,7 @@ def run(camera, seconds=None):
     stop = threading.Event()
 
     def capture():
+        shown = 0
         camera.connect()
         start = time.monotonic()
         while not stop.is_set():
@@ -111,7 +142,10 @@ def run(camera, seconds=None):
                 stop.set()
             if out is None:
                 continue
-            small = cv2.resize(out, PREVIEW, interpolation=cv2.INTER_AREA)
+            shown += 1
+            if shown % PREVIEW_EVERY:
+                continue
+            small = cv2.resize(out, PREVIEW, interpolation=cv2.INTER_LINEAR)
             controller.image = QImage(
                 small.data,
                 PREVIEW[0],

@@ -2,22 +2,31 @@
 
 from dataclasses import dataclass
 
-DEAD_ZONE = 0.05  # fraction of the crop the face may move before we follow
-SETTLE = 0.012
-PATIENCE = 1.2  # seconds slightly off-center before we correct it anyway
-SMOOTH_TIME = 0.35  # seconds, roughly, to catch up
+DEAD_ZONE = 0.12  # fraction of the crop the face may move before we follow
+# Sideways, the face has to stay near the middle: the square and vertical webcams
+# only show the middle of the picture, so a face off to one side is cut off.
+WALKING = 0.02  # fraction of the crop per second: faster than this counts as moving
+X_DEAD_ZONE = 0.05
+X_PATIENCE = 1.0
+X_SMOOTH_TIME = 0.5
+SETTLE = 0.025
+PATIENCE = 2.5  # seconds slightly off-center before we correct it anyway
+SMOOTH_TIME = 0.8  # seconds, roughly, to catch up
 RECENTER_AFTER = 3.0  # seconds without a face
-MAX_EXTRA_ZOOM = 0.45  # how far auto zoom may go beyond the chosen zoom
-ZOOM_IN_TIME = 0.6
-ZOOM_OUT_TIME = 1.4
-ZOOM_MARGIN = 0.08  # ignore smaller zoom changes, so the picture does not breathe
+MAX_EXTRA_ZOOM = 0.8  # how far auto zoom may go beyond the chosen zoom
+ZOOM_IN_TIME = 1.2
+ZOOM_OUT_TIME = 2.4
+ZOOM_MARGIN = 0.2  # ignore smaller zoom changes, so the picture does not breathe
 HEADROOM = 0.08  # the face sits this far above the middle of the crop
-COMIC_START = 0.85  # face this small, compared to where you started, counts as far
-COMIC_STOP = 0.88  # and this big again ends it (the gap stops flickering)
-COMIC_POWER = 2.2  # above 1, you end up bigger than normal the farther you go
+COMIC_FACE = 0.34  # close-up: the face takes this much of the picture width
+COMIC_MIN_ZOOM = 1.8  # still a visible close-up, even if you are already near
 COMIC_MAX_ZOOM = 4.0
+COMIC_HEADROOM = -0.04  # the face sits about in the middle
+COMIC_DEAD_ZONE = 0.05  # a close-up needs the face closer to the middle
 COMIC_TIME = 0.18  # seconds: a punch in, not a glide
-NORMAL_FACE = (0.13, 0.2)  # bounds for a desk-distance face, of the picture width
+COMIC_SIZE_SMOOTH = 0.03  # how fast the measured face width is trusted (0 to 1)
+COMIC_HOLD = 0.08  # the close-up zoom ignores changes smaller than this, in proportion
+COMIC_TRACK_TIME = 0.9  # seconds: how slowly it follows you coming closer or farther
 
 
 def smooth_damp(pos, vel, target, dt, smooth_time=SMOOTH_TIME):
@@ -37,22 +46,32 @@ class Axis:
     vel: float = 0.0
     moving: bool = False
     off_for: float = 0.0
+    dead: float = DEAD_ZONE
+    patience: float = PATIENCE
+    smooth: float = SMOOTH_TIME
 
     def aim(self, wanted, span, dt):
-        error = abs(wanted - self.target)
-        if error < SETTLE * span:
-            self.moving, self.off_for = False, 0.0
-        else:
+        """The target drags behind the face: it stays put while the face is inside
+        the dead zone and, once it leaves, moves just enough to keep it at the edge.
+        That is continuous, so there are no jumps and no stop-and-go."""
+        error = wanted - self.target
+        limit = self.dead * span
+        before = self.target
+        if abs(error) > limit:
+            self.target = wanted - limit * (1 if error > 0 else -1)
+        if abs(self.target - before) > WALKING * span * dt:
+            self.off_for = 0.0  # still travelling: not the time to center
+        elif abs(error) > SETTLE * span:
             self.off_for += dt
-            if error > DEAD_ZONE * span or self.off_for > PATIENCE:
-                self.moving = True
-        if self.moving:
-            self.target = wanted
+            if self.off_for > self.patience:  # slightly off for long: center it anyway
+                self.target, self.off_for = wanted, 0.0
+        else:
+            self.off_for = 0.0
 
     def step(self, dt, low, high):
         # The target itself is kept, so it is reached once zooming in makes room.
         goal = min(max(self.target, low), high)
-        self.pos, self.vel = smooth_damp(self.pos, self.vel, goal, dt)
+        self.pos, self.vel = smooth_damp(self.pos, self.vel, goal, dt, self.smooth)
         self.pos = min(max(self.pos, low), high)
 
 
@@ -62,40 +81,48 @@ class Framer:
         self.auto = auto
         self.rest_zoom = zoom
         self.current_zoom, self.zoom_target, self.zoom_vel = zoom, zoom, 0.0
-        self.x = Axis(width / 2, width / 2)
+        self.x = Axis(
+            width / 2,
+            width / 2,
+            dead=X_DEAD_ZONE,
+            patience=X_PATIENCE,
+            smooth=X_SMOOTH_TIME,
+        )
         self.y = Axis(height / 2, height / 2)
         self.lost_for = 0.0
         self.comic = False
-        self.comic_far = False
-        self.normal_size = None  # face width when comic zoom was turned on
+        self.comic_back = False  # still snapping in or out of the close-up
+        self.face_size = None  # smoothed face width, so the close-up does not wobble
+        self.comic_target = None
+        self.saved = None  # frozen frame (x, y, zoom) to return to after a close-up
 
     def set_comic(self, comic):
-        self.comic, self.comic_far, self.normal_size = comic, False, None
+        self.comic, self.comic_back = comic, True
+        self.x.dead = COMIC_DEAD_ZONE if comic else X_DEAD_ZONE
+        self.y.dead = COMIC_DEAD_ZONE if comic else DEAD_ZONE
+        self.face_size = self.comic_target = None
 
     def _comic_zoom(self, face):
-        """The zoom for a face that moved away, or None while at a normal distance."""
+        """The close-up zoom for this face, or None when comic zoom is off or no face."""
         if not self.comic or not face or len(face) < 3:
             return None
         size = max(face[2], 1.0)
-        if self.normal_size is None:
-            # Turned on while already far away, the desk distance is assumed.
-            low, high = (self.width * f for f in NORMAL_FACE)
-            self.normal_size = min(max(size, low), high)
-        ratio = size / self.normal_size
-        self.comic_far = ratio < (COMIC_STOP if self.comic_far else COMIC_START)
-        if not self.comic_far:
-            return None
-        return min(self.zoom * ratio**-COMIC_POWER, COMIC_MAX_ZOOM)
+        if self.face_size is None:
+            self.face_size = size
+        self.face_size += COMIC_SIZE_SMOOTH * (size - self.face_size)
+        zoom = self.width * COMIC_FACE / self.face_size
+        zoom = min(max(zoom, COMIC_MIN_ZOOM), COMIC_MAX_ZOOM)
+        held = self.comic_target
+        if held is None or abs(zoom - held) > COMIC_HOLD * held:
+            self.comic_target = zoom
+        return self.comic_target
 
     def _update_zoom(self, face, dt):
         """Zoom in only as far as it takes to frame a face near the edges."""
-        was_far = self.comic_far
         punch = self._comic_zoom(face)
         if punch:
             self.zoom_target = punch
         elif face:
-            if was_far:
-                self.zoom_target = self.zoom
             room = max(min(face[0], self.width - face[0]), 1.0)
             limit = self.zoom + (MAX_EXTRA_ZOOM if self.auto else 0.0)
             face_at = 0.5 - HEADROOM  # where the face should be, from the top
@@ -112,12 +139,16 @@ class Framer:
         elif self.lost_for > RECENTER_AFTER:
             self.zoom_target = self.zoom
         smooth = ZOOM_IN_TIME if self.zoom_target > self.current_zoom else ZOOM_OUT_TIME
-        if punch or was_far:
+        if punch:
+            smooth = COMIC_TRACK_TIME
+        if self.comic_back:
             smooth = COMIC_TIME
         self.current_zoom, self.zoom_vel = smooth_damp(
             self.current_zoom, self.zoom_vel, self.zoom_target, dt, smooth
         )
         self.current_zoom = max(self.current_zoom, 1.0)
+        if abs(self.current_zoom - self.zoom_target) < 0.03:
+            self.comic_back = False
 
     def update(self, face, dt):
         """face is (center_x, center_y) in source pixels, or None.
@@ -130,7 +161,8 @@ class Framer:
             self.lost_for = 0.0
             self.x.aim(face[0], crop_w, dt)
             # Keep the face a bit above the middle, as a person would frame it.
-            self.y.aim(face[1] + HEADROOM * crop_h, crop_h, dt)
+            headroom = COMIC_HEADROOM if self.comic else HEADROOM
+            self.y.aim(face[1] + headroom * crop_h, crop_h, dt)
         else:
             self.lost_for += dt
             if self.lost_for > RECENTER_AFTER:
@@ -139,9 +171,34 @@ class Framer:
         self.y.step(dt, crop_h / 2, self.height - crop_h / 2)
         return self._crop()
 
+    def keep_frame(self):
+        """Remembers the frozen frame; call before a close-up starts, and as it ends."""
+        if self.saved is None:
+            zoom = self.zoom if self.comic else self.current_zoom
+            self.saved = (self.x.pos, self.y.pos, zoom)
+
+    def ease_back(self, dt):
+        """Eases to the remembered frozen frame, then holds it."""
+        x, y, zoom = self.saved
+        self.zoom_target = zoom
+        self.current_zoom, self.zoom_vel = smooth_damp(
+            self.current_zoom, self.zoom_vel, zoom, dt, COMIC_TIME
+        )
+        self.current_zoom = max(self.current_zoom, 1.0)
+        crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom
+        self.x.target, self.y.target = x, y
+        self.x.step(dt, crop_w / 2, self.width - crop_w / 2)
+        self.y.step(dt, crop_h / 2, self.height - crop_h / 2)
+        done = abs(self.current_zoom - zoom) < 0.01 and abs(self.x.pos - x) < 2
+        if done and abs(self.y.pos - y) < 2:
+            self.saved = None
+            return self.hold()
+        return self._crop()
+
     def hold(self):
         """Stops all motion and returns the crop exactly where it is."""
         self.lost_for = 0.0
+        self.comic_back = False
         self.zoom_target, self.zoom_vel = self.current_zoom, 0.0
         crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom
         for axis, size, crop in (
@@ -174,10 +231,13 @@ class Framer:
     def center(self, zoom, dt):
         """Eases to the middle of the picture at this zoom, ignoring any face."""
         self.zoom_target, self.lost_for = zoom, 0.0
+        smooth = COMIC_TIME if self.comic_back else ZOOM_IN_TIME
         self.current_zoom, self.zoom_vel = smooth_damp(
-            self.current_zoom, self.zoom_vel, zoom, dt, ZOOM_IN_TIME
+            self.current_zoom, self.zoom_vel, zoom, dt, smooth
         )
         self.current_zoom = max(self.current_zoom, 1.0)
+        if abs(self.current_zoom - zoom) < 0.03:
+            self.comic_back = False
         crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom
         self.x.target, self.y.target = self.width / 2, self.height / 2
         self.x.step(dt, crop_w / 2, self.width - crop_w / 2)

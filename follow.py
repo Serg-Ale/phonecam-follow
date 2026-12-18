@@ -19,6 +19,7 @@ import numpy as np
 
 import settings
 from framing import Framer
+from pan import Pan
 from phone import Phone, PhoneError
 
 # Output size and the phone picture it is cropped from.
@@ -32,7 +33,7 @@ START_TIMEOUT = 20  # seconds for the phone picture to arrive
 PHONE_CHECK = 1.0  # seconds between looks for a phone
 RETRY_AFTER = 3.0  # seconds for a lost phone to settle before trying again
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
-# SIGUSR1 toggles comic zoom; the pid file says who to send it to.
+# SIGUSR1 toggles comic zoom, SIGUSR2 toggles follow/freeze; the pid file says who to send them to.
 PID_FILE = RUNTIME / "phonecam-follow.pid"
 LOCK_FILE = RUNTIME / "phonecam-follow.lock"
 WAITING = {
@@ -57,6 +58,7 @@ def open_source(path, alive=lambda: True):
     deadline = time.monotonic() + START_TIMEOUT
     while time.monotonic() < deadline and alive():
         source = cv2.VideoCapture(path, cv2.CAP_V4L2)
+        source.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # old frames queued up are lag
         ok, frame = source.read()
         if ok:
             return source, frame
@@ -74,6 +76,7 @@ class Camera:
 
     def __init__(self, args, phone=None):
         cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
+        cv2.setNumThreads(2)  # more threads only fight the phone's decoder for the CPU
         self.args = args
         self.settings = settings.load(args.settings)
         for key, value in (("camera", args.camera), ("zoom", args.zoom)):
@@ -88,6 +91,8 @@ class Camera:
         model = str(Path(__file__).with_name("face_yunet.onnx"))
         self.detector = cv2.FaceDetectorYN.create(model, "", (DETECT_W, 270), 0.7)
         self.framer, self.source, self.frame, self.face = None, None, None, None
+        self.pan = Pan()
+        self.crop = None  # last crop, in source pixels: left, top, width, height
         self.comic = args.comic
         self.writer, self.writer_format, self.woken = None, None, False
         self.commands = queue.SimpleQueue()
@@ -103,6 +108,15 @@ class Camera:
         if self.mode == "normal":
             return self.settings["normal_zoom"]
         return self.framer.current_zoom if self.framer else self.settings["zoom"]
+
+    @property
+    def face_dot(self):
+        """Where the face is in the picture you send, as fractions (x, y), or None."""
+        if not self.face or not self.crop:
+            return None
+        left, top, crop_w, crop_h = self.crop
+        x, y = (self.face[0] - left) / crop_w, (self.face[1] - top) / crop_h
+        return (float(x), float(y)) if 0 <= x <= 1 and 0 <= y <= 1 else None
 
     def connect(self):
         self._release()
@@ -216,6 +230,7 @@ class Camera:
             self.mode, self.face = command, None
         elif command == "toggle-freeze":
             self.mode, self.face = "follow" if self.mode == "freeze" else "freeze", None
+            print(f"Mode {self.mode}")
         elif command in ("back", "front") and command != self.facing:
             self.facing = self.settings["camera"] = command
             self.connect()
@@ -229,11 +244,15 @@ class Camera:
                 self.phone.show_screen()
             elif self.phone:
                 self.phone.hide_screen()
+        elif command == "grid":
+            self.settings["grid"] = not self.settings["grid"]
         elif command == "notify":
             self.settings["notify"] = not self.settings["notify"]
         elif command == "comic":
             self.comic = not self.comic
             if self.framer:
+                if self.mode == "freeze":
+                    self.framer.keep_frame()
                 self.framer.set_comic(self.comic)
             print(f"Comic zoom {'on' if self.comic else 'off'}")
         elif command == "retry":
@@ -300,16 +319,26 @@ class Camera:
             return None
         now = time.monotonic()
         dt, self.last = min(now - self.last, 0.1), now
-        if self.mode == "follow":
-            if self.count % DETECT_EVERY == 0:
-                self.face = largest_face(self.detector, frame)
-                self.checks += 1
-                self.found += self.face is not None
+        if self.mode != "freeze":
+            self.framer.saved = None
+        if self.count % DETECT_EVERY == 0:
+            self.face = largest_face(self.detector, frame)
+            self.checks += 1
+            self.found += self.face is not None
+        if self.mode == "follow" or self.comic:
             crop = self.framer.update(self.face, dt)
         elif self.mode == "normal":
             crop = self.framer.center(self.settings["normal_zoom"], dt)
+        elif self.framer.saved:
+            crop = self.framer.ease_back(dt)
         else:
             crop = self.framer.hold()
+        self.crop = crop
+        dot = self.face_dot
+        try:
+            self.pan.update(dot[0] if dot else None)
+        except Exception as error:  # noqa: BLE001  a nicety must never stop the camera
+            self.pan.disable(error)
         left, top, crop_w, _ = crop
         width, height = self.writer_format[:2]
         # Sub-pixel crop, so slow moves do not judder.
@@ -332,6 +361,7 @@ class Camera:
 
     def close(self):
         self._remember()
+        self.pan.reset()
         self._release()
         if self.phone:
             self.phone.stop()
@@ -384,7 +414,7 @@ def main():
     parser.add_argument("--settings", type=Path, default=settings.PATH)
     parser.add_argument("--fixed-zoom", action="store_true", help="no automatic zoom")
     parser.add_argument(
-        "--comic", action="store_true", help="punch in hard when you move away"
+        "--comic", action="store_true", help="start with the comic close-up on"
     )
     parser.add_argument("--no-window", action="store_true")
     parser.add_argument("--seconds", type=float, help="stop after this long")
@@ -399,6 +429,7 @@ def main():
 
     camera = Camera(args)
     signal.signal(signal.SIGUSR1, lambda *_: camera.commands.put("comic"))
+    signal.signal(signal.SIGUSR2, lambda *_: camera.commands.put("toggle-freeze"))
     PID_FILE.write_text(str(os.getpid()))
     try:
         if args.no_window:

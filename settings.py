@@ -19,6 +19,7 @@ DEFAULTS = {
     "fps": 30,
     "mirror": False,  # show the phone screen on the computer
     "notify": True,  # offer to open the webcam when the phone is plugged in
+    "grid": False,  # thirds grid and a face dot on the preview, never in the video
 }
 CHOICES = {
     "camera": ("back", "front"),

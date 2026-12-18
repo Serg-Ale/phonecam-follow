@@ -42,7 +42,9 @@ Pick **Phone Camera Follow** as the camera in your app. Your choices are remembe
 | Back / Front camera | `C` | switches the phone camera |
 | Zoom − / + | `-` / `+` | picks a zoom by hand, turning Auto off |
 | Auto | `A` | zooms in by itself near the edges; off keeps the current zoom |
+| Comic zoom | `Z` | a close-up on your face while it is on |
 | 1080p / 720p, 30 / 24 / 15 fps | | output quality |
+| Grid | `G` | thirds, a center mark and a dot on your face, in the preview only |
 | Phone screen | `P` | shows or hides the mirror |
 | Notify on plug | | turns the notification on or off |
 | | `q` | quits |
