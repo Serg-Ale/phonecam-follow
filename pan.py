@@ -15,10 +15,11 @@ from framing import smooth_damp
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 SOCKET = RUNTIME / "palco-cam.sock"
 ASPECT = 16 / 9  # of the picture sent to the virtual camera
-LOOK_EVERY = 1.0  # seconds between looks at the window's size and mirror
+LOOK_EVERY = 0.2  # seconds between looks at the window's size and mirror
 RETRY_EVERY = 1.0
 SMOOTH = 0.4  # seconds, roughly, for the window to catch up with the face
 HOLD = 0.015  # the window ignores smaller moves of the face
+NARROW = 0.4  # a window showing less than this share of the width is a column
 LOST_AFTER = 2.0  # seconds without a face before the window goes back to the middle
 
 
@@ -45,6 +46,10 @@ class Pan:
         self.buffer = b""
         self.reply_id = 0
         self.off = False
+
+    @property
+    def narrow(self):
+        return self.sock is not None and self.visible < NARROW
 
     def _close(self):
         if self.sock:
@@ -120,6 +125,14 @@ class Pan:
         if isinstance(filters, list):
             self.mirrored = any("hflip" in str(f) for f in filters)
 
+    def _cut(self, face_x):
+        """The window changed shape: go straight there, as sliding would show black edges."""
+        if face_x is not None:
+            self.target = pan_for(float(face_x), self.visible, self.mirrored)
+        limit = (1 - self.visible) / 2
+        self.target = min(max(self.target, -limit), limit)
+        self.pan, self.vel = self.target, 0.0
+
     def update(self, face_x, now=None):
         """face_x: the face in the picture sent out (0 to 1), or None if not seen."""
         now = time.monotonic() if now is None else now
@@ -129,9 +142,12 @@ class Pan:
             return
         if now >= self.next_look:
             self.next_look = now + LOOK_EVERY
+            before = self.visible, self.mirrored
             self._look()
             if not self.sock:
                 return
+            if (self.visible, self.mirrored) != before:
+                self._cut(face_x)
         if face_x is not None:
             self.seen = now
             wanted = pan_for(float(face_x), self.visible, self.mirrored)

@@ -25,7 +25,7 @@ class FakeMpv:
     """Answers like mpv over its socket: a 420x420 window, mirrored or not."""
 
     def __init__(self, path, vf):
-        self.got, self.vf = [], vf
+        self.got, self.vf, self.width = [], vf, 420
         self.server = socket.socket(socket.AF_UNIX)
         self.server.bind(str(path))
         self.server.listen(1)
@@ -33,7 +33,6 @@ class FakeMpv:
 
     def serve(self):
         conn, _ = self.server.accept()
-        data = {"osd-width": 420, "osd-height": 420, "vf": self.vf}
         buffer = b""
         while chunk := conn.recv(4096):
             buffer += chunk
@@ -43,6 +42,7 @@ class FakeMpv:
                 name, *args = command["command"]
                 self.got.append((name, *args))
                 reply = {"request_id": command["request_id"], "error": "success"}
+                data = {"osd-width": self.width, "osd-height": 420, "vf": self.vf}
                 if name == "get_property":
                     reply["data"] = data[args[0]]
                 conn.sendall(json.dumps(reply).encode() + b"\n")
@@ -88,3 +88,22 @@ def test_a_failure_turns_the_feature_off_instead_of_raising(tmp_path):
     window = pan.Pan(tmp_path / "missing.sock")
     window.disable(ValueError("boom"))
     window.update(0.2, 1.0)
+
+
+def test_a_window_that_turns_wide_shows_no_black_edge(tmp_path):
+    window, mpv, _ = drive(tmp_path, [], 0.25)
+    assert window.pan > 0.15
+    mpv.width = 747  # now 16:9: the whole picture shows
+    window.update(0.25, 200.0)
+    window.update(0.25, 200.01)
+    assert abs(window.pan) < 1e-3 and abs(window.sent) < 1e-3
+
+
+def test_only_a_column_counts_as_narrow(tmp_path):
+    window, mpv, _ = drive(tmp_path, [], 0.5)
+    assert not window.narrow  # square
+    mpv.width = 236  # 9:16
+    window.update(0.5, 200.0)
+    assert window.narrow
+    window.reset()
+    assert not window.narrow  # window gone

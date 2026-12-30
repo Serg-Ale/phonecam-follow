@@ -87,11 +87,14 @@ Window {
                 }
                 Chip { label: "+"; onClicked: camera.send("zoom+") }
                 Chip { label: "Auto"; key: "A"; visible: camera.mode !== "normal"; active: camera.auto; onClicked: camera.send("auto") }
+                Chip { label: "Close shot"; key: "X"; active: camera.shot === "close"; onClicked: camera.send("close") }
+                Chip { label: "Wide shot"; key: "W"; active: camera.shot === "wide"; onClicked: camera.send("wide") }
                 Chip { label: "Comic zoom"; key: "Z"; active: camera.comic; onClicked: camera.send("comic") }
             }
             RowLayout {
                 Layout.fillWidth: true; spacing: 8
                 Chip { label: "1080p"; active: camera.quality === "1080p"; onClicked: camera.send("1080p") }
+                Chip { label: "1080p light"; active: camera.quality === "1080p-light"; onClicked: camera.send("1080p-light") }
                 Chip { label: "720p"; active: camera.quality === "720p"; onClicked: camera.send("720p") }
                 Item { implicitWidth: 8 }
                 Repeater {
@@ -112,6 +115,8 @@ Window {
     Shortcut { sequence: "C"; onActivated: camera.send(camera.facing === "back" ? "front" : "back") }
     Shortcut { sequence: "A"; onActivated: camera.send("auto") }
     Shortcut { sequence: "G"; onActivated: camera.send("grid") }
+    Shortcut { sequence: "X"; onActivated: camera.send("close") }
+    Shortcut { sequence: "W"; onActivated: camera.send("wide") }
     Shortcut { sequence: "Z"; onActivated: camera.send("comic") }
     Shortcut { sequences: ["+", "="]; onActivated: camera.send("zoom+") }
     Shortcut { sequence: "-"; onActivated: camera.send("zoom-") }

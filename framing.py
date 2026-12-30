@@ -18,6 +18,11 @@ ZOOM_IN_TIME = 1.2
 ZOOM_OUT_TIME = 2.4
 ZOOM_MARGIN = 0.2  # ignore smaller zoom changes, so the picture does not breathe
 HEADROOM = 0.08  # the face sits this far above the middle of the crop
+HAIR = 1.0  # from the middle of the face to the top of the hair, in face widths
+HEAD_MARGIN = 0.06  # empty space kept above the hair, as a fraction of the crop
+HEAD_SMOOTH = 0.1  # how fast the measured top of the hair is trusted (0 to 1)
+CLOSE_SHOT = 1.4  # how much closer than the chosen zoom
+NARROW_ZOOM = 1.0  # medium shot in a tall narrow window, which already crops the sides
 COMIC_FACE = 0.34  # close-up: the face takes this much of the picture width
 COMIC_MIN_ZOOM = 1.8  # still a visible close-up, even if you are already near
 COMIC_MAX_ZOOM = 4.0
@@ -95,6 +100,51 @@ class Framer:
         self.face_size = None  # smoothed face width, so the close-up does not wobble
         self.comic_target = None
         self.saved = None  # frozen frame (x, y, zoom) to return to after a close-up
+        self.ease_time = COMIC_TIME  # how slowly to go to the saved frame
+        self.shot, self.gliding = "medium", False
+        self.narrow, self.narrow_zoom = False, NARROW_ZOOM
+        self.head = None  # smoothed distance from the face to the top of the hair
+
+    def shot_zoom(self, zoom):
+        """What the chosen zoom becomes in the current shot."""
+        if self.shot == "wide":
+            return 1.0
+        if self.narrow:
+            zoom = self.narrow_zoom
+        return min(zoom * CLOSE_SHOT, 3.0) if self.shot == "close" else zoom
+
+    def set_shot(self, shot, frozen=False):
+        """Glides to a wider or closer shot. Frozen, it zooms around where it is."""
+        self.shot, self.gliding = shot, True
+        self.zoom_target = self.shot_zoom(self.zoom)
+        if frozen:
+            self.saved = (self.x.pos, self.y.pos, self.zoom_target)
+            self.ease_time = ZOOM_IN_TIME
+
+    def set_narrow(self, narrow, face=None):
+        """The picture now goes to a tall narrow window, or no longer does.
+
+        It has its own zoom and starts in the medium shot. The window has just cut
+        to its new place, so the picture cuts too instead of gliding."""
+        self.narrow = narrow
+        if narrow:
+            self.shot = "medium"
+        if self.comic:
+            return
+        self.current_zoom = self.zoom_target = self.shot_zoom(self.zoom)
+        self.zoom_vel, self.gliding = 0.0, False
+        if face:
+            self.x.pos = self.x.target = face[0]
+            self.y.pos = self.y.target = (
+                face[1] + HEADROOM * self.height / self.current_zoom
+            )
+            self.x.vel = self.y.vel = 0.0
+
+    def _measure_head(self, face):
+        if len(face) > 2:
+            size = face[2] * HAIR
+            self.head = size if self.head is None else self.head
+            self.head += HEAD_SMOOTH * (size - self.head)
 
     def set_comic(self, comic):
         self.comic, self.comic_back = comic, True
@@ -124,7 +174,13 @@ class Framer:
             self.zoom_target = punch
         elif face:
             room = max(min(face[0], self.width - face[0]), 1.0)
-            limit = self.zoom + (MAX_EXTRA_ZOOM if self.auto else 0.0)
+            resting = self.shot_zoom(self.zoom)
+            limit = resting
+            if self.auto and self.shot == "medium" and not self.narrow:
+                limit += MAX_EXTRA_ZOOM
+                if self.head:  # centering a near face is not worth cutting the hair
+                    fits = self.height * (0.5 - HEADROOM - HEAD_MARGIN) / self.head
+                    limit = max(resting, min(limit, fits))
             face_at = 0.5 - HEADROOM  # where the face should be, from the top
             above = max(face[1], 1.0)
             below = max(self.height - face[1], 1.0)
@@ -133,12 +189,14 @@ class Framer:
                 self.height * face_at / above,
                 self.height * (1 - face_at) / below,
             )
-            needed = min(max(needed, self.zoom), limit)
-            if abs(needed - self.zoom_target) > ZOOM_MARGIN or needed == self.zoom:
+            needed = min(max(needed, resting), limit)
+            if abs(needed - self.zoom_target) > ZOOM_MARGIN or needed == resting:
                 self.zoom_target = needed
         elif self.lost_for > RECENTER_AFTER:
-            self.zoom_target = self.zoom
+            self.zoom_target = self.shot_zoom(self.zoom)
         smooth = ZOOM_IN_TIME if self.zoom_target > self.current_zoom else ZOOM_OUT_TIME
+        if self.gliding:
+            smooth = ZOOM_IN_TIME
         if punch:
             smooth = COMIC_TRACK_TIME
         if self.comic_back:
@@ -148,13 +206,15 @@ class Framer:
         )
         self.current_zoom = max(self.current_zoom, 1.0)
         if abs(self.current_zoom - self.zoom_target) < 0.03:
-            self.comic_back = False
+            self.comic_back = self.gliding = False
 
     def update(self, face, dt):
         """face is (center_x, center_y) in source pixels, or None.
 
         Returns the crop as (left, top, width, height), floats, inside the frame.
         """
+        if face:
+            self._measure_head(face)
         self._update_zoom(face, dt)
         crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom
         if face:
@@ -163,6 +223,10 @@ class Framer:
             # Keep the face a bit above the middle, as a person would frame it.
             headroom = COMIC_HEADROOM if self.comic else HEADROOM
             self.y.aim(face[1] + headroom * crop_h, crop_h, dt)
+            if self.head and not self.comic:
+                hair = face[1] - self.head
+                highest = hair + (0.5 - HEAD_MARGIN) * crop_h
+                self.y.target = min(self.y.target, highest)
         else:
             self.lost_for += dt
             if self.lost_for > RECENTER_AFTER:
@@ -174,15 +238,16 @@ class Framer:
     def keep_frame(self):
         """Remembers the frozen frame; call before a close-up starts, and as it ends."""
         if self.saved is None:
-            zoom = self.zoom if self.comic else self.current_zoom
+            zoom = self.shot_zoom(self.zoom) if self.comic else self.current_zoom
             self.saved = (self.x.pos, self.y.pos, zoom)
+        self.ease_time = COMIC_TIME
 
     def ease_back(self, dt):
         """Eases to the remembered frozen frame, then holds it."""
         x, y, zoom = self.saved
         self.zoom_target = zoom
         self.current_zoom, self.zoom_vel = smooth_damp(
-            self.current_zoom, self.zoom_vel, zoom, dt, COMIC_TIME
+            self.current_zoom, self.zoom_vel, zoom, dt, self.ease_time
         )
         self.current_zoom = max(self.current_zoom, 1.0)
         crop_w, crop_h = self.width / self.current_zoom, self.height / self.current_zoom
@@ -217,16 +282,23 @@ class Framer:
         if auto:
             self.zoom = self.rest_zoom
         else:
-            self.rest_zoom, self.zoom = self.zoom, self.current_zoom
-            self.zoom_target, self.zoom_vel = self.current_zoom, 0.0
+            self.rest_zoom = self.zoom
+            if not self.narrow:
+                self.zoom = self.zoom_target = self.current_zoom
+                self.zoom_vel = 0.0
         self.auto = auto
 
     def change_zoom(self, delta, held=False):
         """Choosing a zoom by hand takes over from auto zoom."""
-        self.set_auto(False)
-        self.zoom = self.zoom_target = min(max(self.zoom + delta, 1.0), 3.0)
+        self.shot = "medium"
+        if self.narrow:
+            zoom = self.narrow_zoom = min(max(self.narrow_zoom + delta, 1.0), 3.0)
+        else:
+            self.set_auto(False)
+            zoom = self.zoom = min(max(self.zoom + delta, 1.0), 3.0)
+        self.zoom_target = zoom
         if held:  # nothing else moves the zoom while held, so apply it now
-            self.current_zoom = self.zoom
+            self.current_zoom = zoom
 
     def center(self, zoom, dt):
         """Eases to the middle of the picture at this zoom, ignoring any face."""

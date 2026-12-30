@@ -88,6 +88,7 @@ class Controller(QObject):
     message = Property(str, lambda self: self.camera.message, notify=changed)
     auto = Property(bool, lambda self: self.camera.auto, notify=changed)
     comic = Property(bool, lambda self: self.camera.comic, notify=changed)
+    shot = Property(str, lambda self: self.camera.shot, notify=changed)
     zoom = Property(float, lambda self: self.camera.zoom, notify=changed)
     quality = Property(
         str, lambda self: self.camera.settings["quality"], notify=changed

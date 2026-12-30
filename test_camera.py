@@ -31,7 +31,9 @@ def camera(tmp_path, phone=None):
         source=None,
         sink="/dev/null",
     )
-    return follow.Camera(args, phone or NoPhone())
+    cam = follow.Camera(args, phone or NoPhone())
+    cam.pan.path = tmp_path / "no-window.sock"  # never the real webcam window
+    return cam
 
 
 def test_without_a_phone_it_waits_and_says_what_to_do(tmp_path):
@@ -215,3 +217,49 @@ def test_a_window_follow_failure_never_stops_the_camera(tmp_path, monkeypatch):
     cam.pan.disable = lambda error: setattr(cam.pan, "off", True)
     run(cam, seconds=1)
     assert cam.pan.off and cam.count > 0
+
+
+def test_close_and_wide_shots_toggle_on_their_own_keys(tmp_path, monkeypatch):
+    cam = live(tmp_path, monkeypatch, face_width=300)
+    resting = run(cam)
+    close = run(cam, "close", seconds=5)
+    assert close > resting * 1.3
+    assert abs(run(cam, "close", seconds=5) - resting) < 0.02
+    assert abs(run(cam, "wide", seconds=5) - 1.0) < 0.02
+    assert abs(run(cam, "close", seconds=5) - close) < 0.02
+    run(cam, "wide", seconds=5)
+    assert abs(run(cam, "wide", seconds=5) - resting) < 0.02
+
+
+def test_shot_works_while_frozen_and_in_normal_mode(tmp_path, monkeypatch):
+    cam = live(tmp_path, monkeypatch, face_width=300)
+    run(cam, "freeze")
+    assert abs(run(cam, "close", seconds=5) - 1.75) < 0.03
+    assert cam.mode == "freeze"
+    assert abs(run(cam, "normal", seconds=5) - 1.4) < 0.02
+    assert abs(run(cam, "wide", seconds=5) - 1.0) < 0.02
+
+
+def test_comic_zoom_returns_to_the_shot(tmp_path, monkeypatch):
+    cam = live(tmp_path, monkeypatch, face_width=300)
+    close = run(cam, "close", seconds=5)
+    assert run(cam, "comic") > close * 1.2
+    assert abs(run(cam, "comic", seconds=5) - close) < 0.05
+
+
+def test_zoom_by_hand_with_a_detected_face_is_saved(tmp_path, monkeypatch):
+    # The detector speaks numpy, which the settings file cannot store.
+    class Detector:
+        def setInputSize(self, _):
+            pass
+
+        def detect(self, _):
+            return 1, np.array([[320, 110, 40, 54]], np.float32)
+
+    find = follow.largest_face
+    cam = live(tmp_path, monkeypatch)
+    monkeypatch.setattr(follow, "largest_face", find)
+    cam.detector = Detector()
+    run(cam, seconds=1)
+    run(cam, "auto", "zoom+", seconds=0.2)
+    assert settings.load(tmp_path / "settings.json")["zoom"] > 1.3

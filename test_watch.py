@@ -1,4 +1,4 @@
-from phone import parse_devices
+from phone import bit_rate, parse_devices
 from watch import Plug
 
 
@@ -23,3 +23,9 @@ def test_parse_devices_prefers_a_ready_phone():
     assert parse_devices(head) == ("none", None)
     assert parse_devices(head + "a\tunauthorized\nb\tdevice\n") == ("device", "b")
     assert parse_devices(head + "a\tunauthorized\n") == ("unauthorized", "a")
+
+
+def test_wireless_phones_get_a_lighter_stream():
+    assert bit_rate("abc123def456") == "24M"
+    assert bit_rate("192.0.2.5:40000") == "8M"
+    assert bit_rate("adb-abc123-Xy12._adb-tls-connect._tcp") == "8M"

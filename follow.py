@@ -25,6 +25,7 @@ from phone import Phone, PhoneError
 # Output size and the phone picture it is cropped from.
 QUALITIES = {
     "1080p": ((1920, 1080), "2560x1440"),
+    "1080p-light": ((1920, 1080), "1920x1080"),
     "720p": ((1280, 720), "1920x1080"),
 }
 DETECT_W = 480
@@ -33,7 +34,8 @@ START_TIMEOUT = 20  # seconds for the phone picture to arrive
 PHONE_CHECK = 1.0  # seconds between looks for a phone
 RETRY_AFTER = 3.0  # seconds for a lost phone to settle before trying again
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
-# SIGUSR1 toggles comic zoom, SIGUSR2 toggles follow/freeze; the pid file says who to send them to.
+# SIGUSR1 toggles comic zoom, SIGUSR2 toggles follow/freeze, SIGRTMIN toggles the
+# close shot, SIGRTMIN+1 the wide one; the pid file says who to send them to.
 PID_FILE = RUNTIME / "phonecam-follow.pid"
 LOCK_FILE = RUNTIME / "phonecam-follow.lock"
 WAITING = {
@@ -49,7 +51,8 @@ def largest_face(detector, frame):
     _, faces = detector.detect(small)
     if faces is None:
         return None
-    x, y, w, h = max(faces, key=lambda f: f[2] * f[3])[:4] / scale
+    # Plain floats: numpy ones would reach the settings file, which cannot store them.
+    x, y, w, h = (max(faces, key=lambda f: f[2] * f[3])[:4] / scale).tolist()
     return x + w / 2, y + h / 2, w
 
 
@@ -93,7 +96,7 @@ class Camera:
         self.framer, self.source, self.frame, self.face = None, None, None, None
         self.pan = Pan()
         self.crop = None  # last crop, in source pixels: left, top, width, height
-        self.comic = args.comic
+        self.comic, self.shot = args.comic, "medium"
         self.writer, self.writer_format, self.woken = None, None, False
         self.commands = queue.SimpleQueue()
         self.count, self.found, self.checks, self.busy = 0, 0, 0, 0.0
@@ -106,7 +109,8 @@ class Camera:
     @property
     def zoom(self):
         if self.mode == "normal":
-            return self.settings["normal_zoom"]
+            zoom = self.settings["normal_zoom"]
+            return self.framer.shot_zoom(zoom) if self.framer else zoom
         return self.framer.current_zoom if self.framer else self.settings["zoom"]
 
     @property
@@ -156,6 +160,7 @@ class Camera:
                 width, height, self.settings["zoom"], auto=self.settings["auto"]
             )
             self.framer.set_comic(self.comic)
+            self.framer.set_shot(self.shot)
         self.state = "live"
         self.last = time.monotonic()
 
@@ -255,6 +260,11 @@ class Camera:
                     self.framer.keep_frame()
                 self.framer.set_comic(self.comic)
             print(f"Comic zoom {'on' if self.comic else 'off'}")
+        elif command in ("close", "wide"):
+            self.shot = "medium" if self.shot == command else command
+            if self.framer:
+                self.framer.set_shot(self.shot, frozen=self.mode == "freeze")
+            print(f"Shot {self.shot}")
         elif command == "retry":
             self.woken = False
             self.connect()
@@ -264,11 +274,12 @@ class Camera:
             self._zoom(0.1 if command == "zoom+" else -0.1)
 
     def _zoom(self, delta):
-        if self.mode == "normal":
+        if self.mode == "normal" and not (self.framer and self.framer.narrow):
             zoom = round(min(max(self.settings["normal_zoom"] + delta, 1.0), 3.0), 2)
             self.settings["normal_zoom"] = zoom
         elif self.framer:
             self.framer.change_zoom(delta, held=self.mode == "freeze")
+            self.shot = self.framer.shot
 
     def _remember(self):
         if self.framer:
@@ -328,7 +339,8 @@ class Camera:
         if self.mode == "follow" or self.comic:
             crop = self.framer.update(self.face, dt)
         elif self.mode == "normal":
-            crop = self.framer.center(self.settings["normal_zoom"], dt)
+            zoom = self.framer.shot_zoom(self.settings["normal_zoom"])
+            crop = self.framer.center(zoom, dt)
         elif self.framer.saved:
             crop = self.framer.ease_back(dt)
         else:
@@ -339,6 +351,9 @@ class Camera:
             self.pan.update(dot[0] if dot else None)
         except Exception as error:  # noqa: BLE001  a nicety must never stop the camera
             self.pan.disable(error)
+        if self.pan.narrow != self.framer.narrow and self.mode != "freeze":
+            self.framer.set_narrow(self.pan.narrow, self.face)
+            self.shot = self.framer.shot
         left, top, crop_w, _ = crop
         width, height = self.writer_format[:2]
         # Sub-pixel crop, so slow moves do not judder.
@@ -430,6 +445,8 @@ def main():
     camera = Camera(args)
     signal.signal(signal.SIGUSR1, lambda *_: camera.commands.put("comic"))
     signal.signal(signal.SIGUSR2, lambda *_: camera.commands.put("toggle-freeze"))
+    signal.signal(signal.SIGRTMIN, lambda *_: camera.commands.put("close"))
+    signal.signal(signal.SIGRTMIN + 1, lambda *_: camera.commands.put("wide"))
     PID_FILE.write_text(str(os.getpid()))
     try:
         if args.no_window:

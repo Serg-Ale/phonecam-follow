@@ -24,7 +24,7 @@ DEFAULTS = {
 CHOICES = {
     "camera": ("back", "front"),
     "mode": ("follow", "normal"),
-    "quality": ("1080p", "720p"),
+    "quality": ("1080p", "1080p-light", "720p"),
     "fps": (15, 24, 30),
 }
 

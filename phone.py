@@ -29,6 +29,11 @@ def parse_devices(output):
     return "none", None
 
 
+def bit_rate(serial):
+    """Over Wi-Fi (an address or an mDNS name) a lighter stream arrives with less delay."""
+    return "8M" if ":" in serial or "._adb" in serial else "24M"
+
+
 class Phone:
     def __init__(self, device="/dev/video10"):
         self.device, self.serial = device, None
@@ -94,7 +99,7 @@ class Phone:
                 f"--camera-facing={facing}",
                 f"--camera-size={size}",
                 f"--camera-fps={fps}",
-                "--video-bit-rate=24M",
+                f"--video-bit-rate={bit_rate(self.serial)}",
                 f"--v4l2-sink={self.device}",
                 "--no-audio",
                 "--no-window",
